@@ -29,12 +29,12 @@ func TestListDueSchedulesSkipsUndecryptableRows(t *testing.T) {
 		t.Fatalf("Marshal tags: %v", err)
 	}
 	_, err = db.Conn().ExecContext(ctx, `
-		INSERT INTO schedules (id, name, cron_expr, flow_id, url, proxy_server, proxy_username, proxy_password, proxy_geo, proxy_protocol, priority, headless, tags, enabled, last_run_at, next_run_at, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO schedules (id, name, cron_expr, flow_id, url, proxy_server, proxy_username, proxy_password, proxy_geo, proxy_protocol, priority, tags, enabled, last_run_at, next_run_at, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`,
 		"sched-bad", "Bad Schedule", "*/5 * * * *", "flow-bad", "http://chhotu-bin.infy.uk",
 		"proxy.chhotu-bin.infy.uk:8080", badCiphertext, badCiphertext, "US", "http",
-		1, 1, string(tagsJSON), 1, nil, nextRun, now, now,
+		1, string(tagsJSON), 1, nil, nextRun, now, now,
 	)
 	if err != nil {
 		t.Fatalf("insert bad schedule row: %v", err)

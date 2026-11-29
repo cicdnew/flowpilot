@@ -49,7 +49,6 @@ type Model struct {
 	err           error
 	streaming     bool // currently streaming LLM response
 	workerRunning bool
-	headlessMode  bool
 
 	// Command palette
 	cmdFilter string
@@ -88,8 +87,6 @@ func InitialModel() Model {
 		{Name: "/worker-start", Description: "Start background task worker"},
 		{Name: "/worker-stop", Description: "Stop background task worker"},
 		{Name: "/worker-status", Description: "Show worker status"},
-		{Name: "/headless", Description: "Switch to headless mode (no browser window)"},
-		{Name: "/no-headless", Description: "Switch to visible browser mode"},
 		{Name: "/run-task", Description: "Run a task immediately: /run-task <url> [name]"},
 	}
 
@@ -109,12 +106,6 @@ func (m Model) Init() tea.Cmd { return nil }
 // SetWorkerRunning updates the background worker running state.
 func (m Model) SetWorkerRunning(running bool) Model {
 	m.workerRunning = running
-	return m
-}
-
-// SetHeadlessMode updates the current headless/visible-browser state in the model.
-func (m Model) SetHeadlessMode(headless bool) Model {
-	m.headlessMode = headless
 	return m
 }
 

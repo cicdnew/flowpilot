@@ -27,8 +27,6 @@ import (
 	"flowpilot/internal/recorder"
 	"flowpilot/internal/repeat"
 	"flowpilot/internal/scheduler"
-
-	"github.com/chromedp/chromedp"
 )
 
 type AppConfig struct {
@@ -91,7 +89,7 @@ type App struct {
 	metricsServer     *http.Server
 	metricsListener   net.Listener
 
-	headless        bool
+	noGUI           bool
 	mcpHTTP         *mcpHTTPServer
 	dataDirOverride string
 
@@ -303,7 +301,7 @@ func (a *App) initBrowserAndPool(ctx context.Context) error {
 	pool := browser.NewBrowserPool(browser.PoolConfig{
 		Size:    a.config.BrowserPoolSize,
 		MaxTabs: a.config.BrowserMaxTabs,
-	}, chromedp.DefaultExecAllocatorOptions[:])
+	}, browser.HeadedAllocatorOptions())
 	a.pool = pool
 	a.runner.SetPool(pool)
 	return nil
@@ -321,7 +319,7 @@ func (a *App) initStartupPhase1(ctx context.Context) error {
 	if err := a.loadConfigFromDisk(); err != nil {
 		return fmt.Errorf("load config: %w", err)
 	}
-	wailsRuntimeLoggingEnabled.Store(!a.headless)
+	wailsRuntimeLoggingEnabled.Store(!a.noGUI)
 	a.configMu.Lock()
 	logLevel := a.config.LogSlogLevel
 	a.configMu.Unlock()

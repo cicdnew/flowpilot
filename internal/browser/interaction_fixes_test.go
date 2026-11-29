@@ -23,7 +23,7 @@ func newFixRunner(t *testing.T) *Runner {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r.SetForceHeadless(true)
+	r.SetHeadless(true)
 	r.SetAllowEval(true)
 	pool := NewBrowserPool(PoolConfig{Size: 1, MaxTabs: 1, AcquireTimeout: 30 * time.Second}, chromeOpts())
 	t.Cleanup(func() { pool.Stop() })
@@ -50,7 +50,7 @@ func runFixTask(t *testing.T, r *Runner, steps []models.TaskStep) (*models.TaskR
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	task := models.Task{ID: "fix-" + strings.ToLower(strings.ReplaceAll(t.Name(), "/", "-")), Name: t.Name(), Steps: steps, Headless: true}
+	task := models.Task{ID: "fix-" + strings.ToLower(strings.ReplaceAll(t.Name(), "/", "-")), Name: t.Name(), Steps: steps}
 	res, err := r.RunTask(ctx, task)
 	if res != nil {
 		for i, l := range res.StepLogs {

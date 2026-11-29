@@ -21,6 +21,7 @@ func main() {
 	poll := flag.Duration("poll", 30*time.Second, "interval between pending-task polls")
 	healthInterval := flag.Int("health-interval", 300, "proxy health check interval in seconds")
 	maxFailures := flag.Int("max-failures", 3, "max proxy failures before marking unhealthy")
+	headless := flag.Bool("headless", true, "run browser tasks headless (default true for server environments)")
 	showVersion := flag.Bool("version", false, "print version and exit")
 	flag.Parse()
 
@@ -35,6 +36,7 @@ func main() {
 		PollInterval:        *poll,
 		HealthCheckInterval: *healthInterval,
 		MaxProxyFailures:    *maxFailures,
+		Headless:            *headless,
 	}
 
 	a, err := agent.New(cfg)

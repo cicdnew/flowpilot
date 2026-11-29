@@ -66,7 +66,7 @@ func TestRealWebPipelineThroughQueue(t *testing.T) {
 	}
 	// Visible windows by default when a display exists; REALWEB_HEADLESS=1 forces headless.
 	headed := os.Getenv("REALWEB_HEADLESS") != "1" && os.Getenv("DISPLAY") != ""
-	runner.SetForceHeadless(!headed)
+	runner.SetHeadless(!headed)
 	t.Logf("browser mode: headed=%t DISPLAY=%q", headed, os.Getenv("DISPLAY"))
 	opts := append(chromedp.DefaultExecAllocatorOptions[:],
 		chromedp.Flag("headless", !headed), chromedp.Flag("no-sandbox", true),
@@ -146,7 +146,6 @@ func TestRealWebPipelineThroughQueue(t *testing.T) {
 		task.URL = task.Steps[0].Value
 		task.Status = models.TaskStatusPending
 		task.Priority = models.PriorityNormal
-		task.Headless = !headed
 		task.CreatedAt = time.Now()
 		if err := db.CreateTask(ctx, task); err != nil {
 			t.Fatalf("CreateTask %s: %v", task.ID, err)

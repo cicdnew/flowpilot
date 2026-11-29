@@ -70,6 +70,9 @@ func NewBrowserPool(cfg PoolConfig, opts []chromedp.ExecAllocatorOption) *Browse
 		acquireTimeout = 60 * time.Second
 	}
 
+	optsCopy := make([]chromedp.ExecAllocatorOption, len(opts))
+	copy(optsCopy, opts)
+
 	rootCtx, rootCancel := context.WithCancel(context.Background())
 	p := &BrowserPool{
 		browsers:       make([]*pooledBrowser, 0, cfg.Size),
@@ -77,7 +80,7 @@ func NewBrowserPool(cfg PoolConfig, opts []chromedp.ExecAllocatorOption) *Browse
 		maxTabs:        cfg.MaxTabs,
 		idleTimeout:    cfg.IdleTimeout,
 		acquireTimeout: acquireTimeout,
-		opts:           opts,
+		opts:           optsCopy,
 		rootCtx:        rootCtx,
 		rootCancel:     rootCancel,
 		stopCh:         make(chan struct{}),

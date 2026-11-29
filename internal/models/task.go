@@ -261,7 +261,6 @@ type Task struct {
 	Tags          []string           `json:"tags,omitempty"`
 	BatchID       string             `json:"batchId,omitempty"`
 	FlowID        string             `json:"flowId,omitempty"`
-	Headless      bool               `json:"headless"`
 	LoggingPolicy *TaskLoggingPolicy `json:"loggingPolicy,omitempty"`
 	WebhookURL    string             `json:"webhookUrl,omitempty"`
 	WebhookEvents []string           `json:"webhookEvents,omitempty"`
@@ -306,7 +305,6 @@ type BatchTaskInput struct {
 	Timeout       int                `json:"timeout,omitempty"`
 	Tags          []string           `json:"tags,omitempty"`
 	LoggingPolicy *TaskLoggingPolicy `json:"loggingPolicy,omitempty"`
-	Headless      bool               `json:"headless"`
 }
 
 // PaginatedTasks holds a page of tasks with metadata.

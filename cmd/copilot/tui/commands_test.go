@@ -14,7 +14,7 @@ func TestInitializeCommands(t *testing.T) {
 
 	expectedCommands = append(expectedCommands,
 		"/worker-start", "/worker-stop", "/worker-status",
-		"/headless", "/no-headless", "/run-task",
+		"/run-task",
 	)
 
 	if len(cmds) != len(expectedCommands) {
@@ -35,7 +35,7 @@ func TestGetCommandActions(t *testing.T) {
 		"/connect", "/models", "/set-model",
 		"/status", "/clear", "/help", "/exit",
 		"/worker-start", "/worker-stop", "/worker-status",
-		"/headless", "/no-headless", "/run-task",
+		"/run-task",
 	}
 
 	for _, expected := range expectedActions {

@@ -168,7 +168,7 @@ export function ParseBatchURLs(arg1:string,arg2:boolean):Promise<Array<string>>;
 
 export function PauseBatch(arg1:string):Promise<void>;
 
-export function PlayRecordedFlow(arg1:string,arg2:string,arg3:boolean,arg4:number,arg5:models.TaskLoggingPolicy):Promise<models.Task>;
+export function PlayRecordedFlow(arg1:string,arg2:string,arg3:number,arg4:models.TaskLoggingPolicy):Promise<models.Task>;
 
 export function PurgeOldData(arg1:number):Promise<number>;
 

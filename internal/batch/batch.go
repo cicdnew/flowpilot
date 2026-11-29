@@ -92,7 +92,6 @@ func (e *Engine) CreateBatchFromFlow(ctx context.Context, flow models.RecordedFl
 			CreatedAt:     time.Now(),
 			BatchID:       batchID,
 			FlowID:        flow.ID,
-			Headless:      input.BatchHeadless(),
 			Timeout:       input.Timeout,
 			LoggingPolicy: input.LoggingPolicy,
 		}

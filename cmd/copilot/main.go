@@ -36,7 +36,6 @@ func main() {
 	healthInterval := flag.Int("health-interval", 300, "proxy health check interval in seconds")
 	maxFailures := flag.Int("max-failures", 3, "max proxy failures before marking unhealthy")
 	autoPoll := flag.Bool("auto-poll", false, "automatically start background worker on launch")
-	headless := flag.Bool("headless", false, "force all tasks into headless mode (default: false = visible browser)")
 	showVersion := flag.Bool("version", false, "Print version and exit")
 	flag.Parse()
 
@@ -55,7 +54,6 @@ func main() {
 		PollInterval:        *poll,
 		HealthCheckInterval: *healthInterval,
 		MaxProxyFailures:    *maxFailures,
-		Headless:            *headless,
 	}
 
 	var err error
@@ -209,27 +207,13 @@ func (m CopilotModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 
-	case tui.SetHeadlessModeMsg:
-		c.SetHeadless(msg.Headless)
-		mode := "non-headless (visible browser)"
-		if msg.Headless {
-			mode = "headless"
-		}
-		m.Model = m.Model.SetHeadlessMode(msg.Headless)
-		m.Model = m.Model.AddMessage("system", "Browser mode set to: "+mode)
-		return m, nil
-
 	case tui.RunTaskRequestMsg:
-		result, err := c.RunTask(ctx, msg.Name, msg.URL, msg.Headless)
+		result, err := c.RunTask(ctx, msg.Name, msg.URL)
 		if err != nil {
 			m.Model = m.Model.AddMessage("system", fmt.Sprintf("Error: %v", err))
 			return m, nil
 		}
-		mode := "visible browser"
-		if msg.Headless {
-			mode = "headless"
-		}
-		m.Model = m.Model.AddMessage("system", fmt.Sprintf("Task queued: %s [%s] id=%s", msg.Name, mode, result))
+		m.Model = m.Model.AddMessage("system", fmt.Sprintf("Task queued: %s [visible browser] id=%s", msg.Name, result))
 		return m, nil
 	}
 

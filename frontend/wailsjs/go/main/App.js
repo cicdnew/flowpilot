@@ -326,8 +326,8 @@ export function PauseBatch(arg1) {
   return window['go']['main']['App']['PauseBatch'](arg1);
 }
 
-export function PlayRecordedFlow(arg1, arg2, arg3, arg4, arg5) {
-  return window['go']['main']['App']['PlayRecordedFlow'](arg1, arg2, arg3, arg4, arg5);
+export function PlayRecordedFlow(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['PlayRecordedFlow'](arg1, arg2, arg3, arg4);
 }
 
 export function PurgeOldData(arg1) {

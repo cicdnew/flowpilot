@@ -10,7 +10,6 @@
   let errorMessage = '';
   let importWarning = '';
   let playingFlowId = '';
-  let headless = false;
   let editingFlowId = '';
   let editName = '';
   let editDescription = '';
@@ -43,7 +42,7 @@
     playingFlowId = id;
     try {
       errorMessage = '';
-      await PlayRecordedFlow(id, originUrl, headless, 0, null as any);
+      await PlayRecordedFlow(id, originUrl, 0, null as any);
     } catch (err: any) {
       errorMessage = err?.message || String(err);
     } finally {
@@ -108,10 +107,6 @@
   <div class="panel-header">
     <h2>Recorded Flows</h2>
     <div class="header-controls">
-      <label class="checkbox">
-        <input type="checkbox" bind:checked={headless} />
-        Headless
-      </label>
       <button class="btn-secondary btn-sm" on:click={importFlow}>Import</button>
       <button class="btn-secondary btn-sm" on:click={refresh} disabled={loading}>Refresh</button>
     </div>

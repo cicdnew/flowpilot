@@ -228,3 +228,24 @@ func TestNewWithNegativeConcurrency(t *testing.T) {
 		t.Errorf("pollInterval: got %v, want 30s", a.pollInterval)
 	}
 }
+
+func TestAgentHeadlessConfigPropagatesToRunner(t *testing.T) {
+	for _, headless := range []bool{false, true} {
+		dir := t.TempDir()
+		crypto.ResetForTest()
+		t.Cleanup(func() { crypto.ResetForTest() })
+
+		a, err := New(Config{
+			DataDir:  filepath.Join(dir, "agent"),
+			Headless: headless,
+		})
+		if err != nil {
+			t.Fatalf("New(Headless=%v): %v", headless, err)
+		}
+		if got := a.runner.IsHeadless(); got != headless {
+			a.Stop()
+			t.Fatalf("runner.IsHeadless() = %v, want %v", got, headless)
+		}
+		a.Stop()
+	}
+}

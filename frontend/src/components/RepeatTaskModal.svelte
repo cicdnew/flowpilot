@@ -24,8 +24,7 @@
   let autoStart = true;
   let tags = '';
   let timeout = 0;
-  let headless = true;
-  
+
   let errorMessage = '';
   let isSubmitting = false;
 
@@ -112,8 +111,7 @@
         autoStart,
         tags: tagsArray,
         timeout,
-        loggingPolicy,
-        headless: headless
+        loggingPolicy
       }));
 
       dispatch('success');
@@ -139,7 +137,6 @@
     autoStart = true;
     tags = '';
     timeout = 0;
-    headless = true;
     errorMessage = '';
   }
 </script>
@@ -257,13 +254,6 @@
             <label>
               <input type="checkbox" bind:checked={autoStart} />
               Auto-start tasks
-            </label>
-          </div>
-
-          <div class="form-group checkbox-group">
-            <label>
-              <input type="checkbox" bind:checked={headless} />
-              Headless mode
             </label>
           </div>
         </div>

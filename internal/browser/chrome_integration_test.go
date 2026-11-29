@@ -161,7 +161,7 @@ func TestRunnerRunTaskNavigate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewRunner: %v", err)
 	}
-	runner.SetForceHeadless(true)
+	runner.SetHeadless(true)
 	runner.SetAllowEval(false)
 
 	pool := NewBrowserPool(PoolConfig{Size: 1, MaxTabs: 3, AcquireTimeout: 30 * time.Second}, chromeOpts())
@@ -201,7 +201,7 @@ func TestRunnerRunTaskExtractText(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewRunner: %v", err)
 	}
-	runner.SetForceHeadless(true)
+	runner.SetHeadless(true)
 
 	pool := NewBrowserPool(PoolConfig{Size: 1, MaxTabs: 3, AcquireTimeout: 30 * time.Second}, chromeOpts())
 	t.Cleanup(func() { pool.Stop() })
@@ -241,7 +241,7 @@ func TestRunnerRunTaskGetTitle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewRunner: %v", err)
 	}
-	runner.SetForceHeadless(true)
+	runner.SetHeadless(true)
 
 	pool := NewBrowserPool(PoolConfig{Size: 1, MaxTabs: 2, AcquireTimeout: 30 * time.Second}, chromeOpts())
 	t.Cleanup(func() { pool.Stop() })
@@ -280,7 +280,7 @@ func TestRunnerRunTaskGetURL(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewRunner: %v", err)
 	}
-	runner.SetForceHeadless(true)
+	runner.SetHeadless(true)
 
 	pool := NewBrowserPool(PoolConfig{Size: 1, MaxTabs: 2, AcquireTimeout: 30 * time.Second}, chromeOpts())
 	t.Cleanup(func() { pool.Stop() })
@@ -317,7 +317,7 @@ func TestRunnerRunTaskWait(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewRunner: %v", err)
 	}
-	runner.SetForceHeadless(true)
+	runner.SetHeadless(true)
 
 	pool := NewBrowserPool(PoolConfig{Size: 1, MaxTabs: 2, AcquireTimeout: 30 * time.Second}, chromeOpts())
 	t.Cleanup(func() { pool.Stop() })
@@ -360,7 +360,7 @@ func TestRunnerRunTaskClickAndType(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewRunner: %v", err)
 	}
-	runner.SetForceHeadless(true)
+	runner.SetHeadless(true)
 
 	pool := NewBrowserPool(PoolConfig{Size: 1, MaxTabs: 2, AcquireTimeout: 30 * time.Second}, chromeOpts())
 	t.Cleanup(func() { pool.Stop() })
@@ -401,7 +401,7 @@ func TestRunnerRunTaskEvalAllowed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewRunner: %v", err)
 	}
-	runner.SetForceHeadless(true)
+	runner.SetHeadless(true)
 	runner.SetAllowEval(true)
 
 	pool := NewBrowserPool(PoolConfig{Size: 1, MaxTabs: 2, AcquireTimeout: 30 * time.Second}, chromeOpts())
@@ -441,7 +441,7 @@ func TestRunnerRunTaskSetupProxyAuth(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewRunner: %v", err)
 	}
-	runner.SetForceHeadless(true)
+	runner.SetHeadless(true)
 
 	pool := NewBrowserPool(PoolConfig{Size: 1, MaxTabs: 2, AcquireTimeout: 30 * time.Second}, chromeOpts())
 	t.Cleanup(func() { pool.Stop() })
@@ -484,7 +484,7 @@ func TestRunnerRunTaskLoopSteps(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewRunner: %v", err)
 	}
-	runner.SetForceHeadless(true)
+	runner.SetHeadless(true)
 
 	pool := NewBrowserPool(PoolConfig{Size: 1, MaxTabs: 2, AcquireTimeout: 30 * time.Second}, chromeOpts())
 	t.Cleanup(func() { pool.Stop() })
@@ -525,7 +525,7 @@ func TestRunnerRunTaskScrollAndScreenshot(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewRunner: %v", err)
 	}
-	runner.SetForceHeadless(true)
+	runner.SetHeadless(true)
 
 	pool := NewBrowserPool(PoolConfig{Size: 1, MaxTabs: 2, AcquireTimeout: 30 * time.Second}, chromeOpts())
 	t.Cleanup(func() { pool.Stop() })
@@ -568,7 +568,7 @@ func TestRunnerRunTaskSelectAndCheck(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewRunner: %v", err)
 	}
-	runner.SetForceHeadless(true)
+	runner.SetHeadless(true)
 
 	pool := NewBrowserPool(PoolConfig{Size: 1, MaxTabs: 2, AcquireTimeout: 30 * time.Second}, chromeOpts())
 	t.Cleanup(func() { pool.Stop() })
@@ -609,7 +609,7 @@ func TestRunnerRunTaskNoPool(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewRunner: %v", err)
 	}
-	runner.SetForceHeadless(true)
+	runner.SetHeadless(true)
 	// No pool set — runner creates its own allocator context per task
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -645,7 +645,7 @@ func TestRunnerRunTaskCookies(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewRunner: %v", err)
 	}
-	runner.SetForceHeadless(true)
+	runner.SetHeadless(true)
 
 	pool := NewBrowserPool(PoolConfig{Size: 1, MaxTabs: 2, AcquireTimeout: 30 * time.Second}, chromeOpts())
 	t.Cleanup(func() { pool.Stop() })

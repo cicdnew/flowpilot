@@ -106,7 +106,7 @@ func (a *App) StopRecording() ([]models.RecordedStep, error) {
 	return steps, nil
 }
 
-func (a *App) PlayRecordedFlow(flowID, url string, headless bool, timeout int, loggingPolicy *models.TaskLoggingPolicy) (*models.Task, error) {
+func (a *App) PlayRecordedFlow(flowID, url string, timeout int, loggingPolicy *models.TaskLoggingPolicy) (*models.Task, error) {
 	if err := a.ready(); err != nil {
 		return nil, err
 	}
@@ -134,7 +134,6 @@ func (a *App) PlayRecordedFlow(flowID, url string, headless bool, timeout int, l
 		Priority:   models.PriorityNormal,
 		Status:     models.TaskStatusPending,
 		MaxRetries: models.DefaultMaxRetries,
-		Headless:   headless,
 		FlowID:     flowID,
 		Timeout:    timeout,
 		CreatedAt:  time.Now(),

@@ -137,10 +137,11 @@ func TestPooledTaskCancellationInterruptsRunningStep(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	r.SetHeadless(true)
 	r.SetPool(p)
 
 	ctx, cancel := context.WithCancel(context.Background())
-	task := models.Task{ID: "cancel-me", Headless: true, Steps: []models.TaskStep{
+	task := models.Task{ID: "cancel-me", Steps: []models.TaskStep{
 		{Action: models.ActionNavigate, Value: lifetimeTestPage},
 		{Action: models.ActionWait, Value: "60000"},
 	}}

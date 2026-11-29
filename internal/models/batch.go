@@ -20,18 +20,8 @@ type AdvancedBatchInput struct {
 	ProxyCountry   string             `json:"proxyCountry,omitempty"`
 	ProxyFallback  string             `json:"proxyFallback,omitempty"`
 	AutoStart      bool               `json:"autoStart"`
-	Headless       *bool              `json:"headless,omitempty"` // nil defaults to true for backwards compatibility
-	Timeout        int                `json:"timeout,omitempty"`  // total task timeout in seconds, 0 = default
+	Timeout        int                `json:"timeout,omitempty"` // total task timeout in seconds, 0 = default
 	LoggingPolicy  *TaskLoggingPolicy `json:"loggingPolicy,omitempty"`
-}
-
-// BatchHeadless returns the effective headless setting.
-// Defaults to true when Headless is nil (backwards compatible).
-func (i AdvancedBatchInput) BatchHeadless() bool {
-	if i.Headless == nil {
-		return true
-	}
-	return *i.Headless
 }
 
 // BatchGroup tracks a group of tasks created together from one batch operation.

@@ -116,7 +116,7 @@ func TestModelFilterCommands(t *testing.T) {
 		filter  string
 		wantLen int
 	}{
-		{"no filter", "", 13},
+		{"no filter", "", 11},
 		{"filter connect", "connect", 1},
 		{"filter model", "model", 2},
 		{"filter status", "status", 2},

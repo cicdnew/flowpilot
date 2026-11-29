@@ -41,6 +41,7 @@ type Config struct {
 	CaptureNetworkLogs  bool
 	CaptureScreenshots  bool
 	MaxExecutionLogs    int
+	Headless            bool
 }
 
 func New(cfg Config) (*Agent, error) {
@@ -81,7 +82,7 @@ func New(cfg Config) (*Agent, error) {
 		db.Close()
 		return nil, fmt.Errorf("init browser runner: %w", err)
 	}
-	runner.SetForceHeadless(true)
+	runner.SetHeadless(cfg.Headless)
 	stepLogs := cfg.CaptureStepLogs
 	networkLogs := cfg.CaptureNetworkLogs
 	screenshots := cfg.CaptureScreenshots

@@ -15,7 +15,7 @@ func TestRunTaskRecordsPerActionStepMetrics(t *testing.T) {
 	mon := monitoring.New()
 	r.SetMonitor(mon)
 
-	task := models.Task{ID: "obs-1", Headless: true, Steps: []models.TaskStep{
+	task := models.Task{ID: "obs-1", Steps: []models.TaskStep{
 		{Action: models.ActionNavigate, Value: "https://example.com"},
 		{Action: models.ActionClick, Selector: "#a"},
 		{Action: models.ActionClick, Selector: "#b"},
@@ -24,7 +24,7 @@ func TestRunTaskRecordsPerActionStepMetrics(t *testing.T) {
 		t.Fatalf("RunTask: %v", err)
 	}
 	mock.runErr = errors.New("element missing")
-	failing := models.Task{ID: "obs-2", Headless: true, Steps: []models.TaskStep{{Action: models.ActionClick, Selector: "#gone"}}}
+	failing := models.Task{ID: "obs-2", Steps: []models.TaskStep{{Action: models.ActionClick, Selector: "#gone"}}}
 	_, _ = r.RunTask(context.Background(), failing)
 
 	byAction := map[string]monitoring.ActionStepStats{}

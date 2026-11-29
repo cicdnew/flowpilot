@@ -906,7 +906,7 @@ func TestMaskCredential(t *testing.T) {
 func TestAppCreateScheduleRejectsInvalidProxyConfig(t *testing.T) {
 	app := setupTestApp(t)
 
-	_, err := app.CreateSchedule(ScheduleParams{Name: "Sched", CronExpr: "0 * * * *", FlowID: "flow-1", URL: "http://chhotu-bin.infy.uk", ProxyConfig: models.ProxyConfig{Protocol: models.ProxyHTTP}, Priority: 5, Headless: false, Tags: nil})
+	_, err := app.CreateSchedule(ScheduleParams{Name: "Sched", CronExpr: "0 * * * *", FlowID: "flow-1", URL: "http://chhotu-bin.infy.uk", ProxyConfig: models.ProxyConfig{Protocol: models.ProxyHTTP}, Priority: 5, Tags: nil})
 	if err == nil {
 		t.Fatal("expected error for invalid schedule proxy config")
 	}
@@ -918,12 +918,12 @@ func TestAppCreateScheduleRejectsInvalidProxyConfig(t *testing.T) {
 func TestAppUpdateScheduleRejectsInvalidProxyConfig(t *testing.T) {
 	app := setupTestApp(t)
 
-	sched, err := app.CreateSchedule(ScheduleParams{Name: "Sched", CronExpr: "0 * * * *", FlowID: "flow-1", URL: "http://chhotu-bin.infy.uk", ProxyConfig: models.ProxyConfig{}, Priority: 5, Headless: false, Tags: nil})
+	sched, err := app.CreateSchedule(ScheduleParams{Name: "Sched", CronExpr: "0 * * * *", FlowID: "flow-1", URL: "http://chhotu-bin.infy.uk", ProxyConfig: models.ProxyConfig{}, Priority: 5, Tags: nil})
 	if err != nil {
 		t.Fatalf("CreateSchedule: %v", err)
 	}
 
-	err = app.UpdateSchedule(sched.ID, ScheduleParams{Name: "Sched", CronExpr: "0 * * * *", FlowID: "flow-1", URL: "http://chhotu-bin.infy.uk", ProxyConfig: models.ProxyConfig{Fallback: models.ProxyRoutingFallback("bogus")}, Priority: 5, Headless: false, Tags: nil}, true)
+	err = app.UpdateSchedule(sched.ID, ScheduleParams{Name: "Sched", CronExpr: "0 * * * *", FlowID: "flow-1", URL: "http://chhotu-bin.infy.uk", ProxyConfig: models.ProxyConfig{Fallback: models.ProxyRoutingFallback("bogus")}, Priority: 5, Tags: nil}, true)
 	if err == nil {
 		t.Fatal("expected error for invalid schedule proxy config")
 	}
@@ -1853,7 +1853,7 @@ func TestAppCreateSchedule(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateRecordedFlow: %v", err)
 	}
-	sched, err := app.CreateSchedule(ScheduleParams{Name: "My Schedule", CronExpr: "0 * * * *", FlowID: flow.ID, URL: "http://chhotu-bin.infy.uk", ProxyConfig: models.ProxyConfig{}, Priority: 5, Headless: false, Tags: nil})
+	sched, err := app.CreateSchedule(ScheduleParams{Name: "My Schedule", CronExpr: "0 * * * *", FlowID: flow.ID, URL: "http://chhotu-bin.infy.uk", ProxyConfig: models.ProxyConfig{}, Priority: 5, Tags: nil})
 	if err != nil {
 		t.Fatalf("CreateSchedule: %v", err)
 	}
@@ -1866,7 +1866,7 @@ func TestAppGetSchedule(t *testing.T) {
 	app := setupTestApp(t)
 	steps := []models.RecordedStep{{Index: 0, Action: models.ActionNavigate, Value: "http://chhotu-bin.infy.uk"}}
 	flow, _ := app.CreateRecordedFlow("Flow", "", "http://chhotu-bin.infy.uk", steps)
-	sched, err := app.CreateSchedule(ScheduleParams{Name: "Sched", CronExpr: "0 * * * *", FlowID: flow.ID, URL: "http://chhotu-bin.infy.uk", ProxyConfig: models.ProxyConfig{}, Priority: 5, Headless: false, Tags: nil})
+	sched, err := app.CreateSchedule(ScheduleParams{Name: "Sched", CronExpr: "0 * * * *", FlowID: flow.ID, URL: "http://chhotu-bin.infy.uk", ProxyConfig: models.ProxyConfig{}, Priority: 5, Tags: nil})
 	if err != nil {
 		t.Fatalf("CreateSchedule: %v", err)
 	}
@@ -1883,8 +1883,8 @@ func TestAppListSchedules(t *testing.T) {
 	app := setupTestApp(t)
 	steps := []models.RecordedStep{{Index: 0, Action: models.ActionNavigate, Value: "http://chhotu-bin.infy.uk"}}
 	flow, _ := app.CreateRecordedFlow("Flow", "", "http://chhotu-bin.infy.uk", steps)
-	_, _ = app.CreateSchedule(ScheduleParams{Name: "S1", CronExpr: "0 * * * *", FlowID: flow.ID, URL: "http://chhotu-bin.infy.uk", ProxyConfig: models.ProxyConfig{}, Priority: 5, Headless: false, Tags: nil})
-	_, _ = app.CreateSchedule(ScheduleParams{Name: "S2", CronExpr: "0 * * * *", FlowID: flow.ID, URL: "http://chhotu-bin.infy.uk", ProxyConfig: models.ProxyConfig{}, Priority: 5, Headless: false, Tags: nil})
+	_, _ = app.CreateSchedule(ScheduleParams{Name: "S1", CronExpr: "0 * * * *", FlowID: flow.ID, URL: "http://chhotu-bin.infy.uk", ProxyConfig: models.ProxyConfig{}, Priority: 5, Tags: nil})
+	_, _ = app.CreateSchedule(ScheduleParams{Name: "S2", CronExpr: "0 * * * *", FlowID: flow.ID, URL: "http://chhotu-bin.infy.uk", ProxyConfig: models.ProxyConfig{}, Priority: 5, Tags: nil})
 	scheds, err := app.ListSchedules()
 	if err != nil {
 		t.Fatalf("ListSchedules: %v", err)
@@ -1898,7 +1898,7 @@ func TestAppDeleteSchedule(t *testing.T) {
 	app := setupTestApp(t)
 	steps := []models.RecordedStep{{Index: 0, Action: models.ActionNavigate, Value: "http://chhotu-bin.infy.uk"}}
 	flow, _ := app.CreateRecordedFlow("Flow", "", "http://chhotu-bin.infy.uk", steps)
-	sched, err := app.CreateSchedule(ScheduleParams{Name: "S", CronExpr: "0 * * * *", FlowID: flow.ID, URL: "http://chhotu-bin.infy.uk", ProxyConfig: models.ProxyConfig{}, Priority: 5, Headless: false, Tags: nil})
+	sched, err := app.CreateSchedule(ScheduleParams{Name: "S", CronExpr: "0 * * * *", FlowID: flow.ID, URL: "http://chhotu-bin.infy.uk", ProxyConfig: models.ProxyConfig{}, Priority: 5, Tags: nil})
 	if err != nil {
 		t.Fatalf("CreateSchedule: %v", err)
 	}
@@ -1911,7 +1911,7 @@ func TestAppToggleSchedule(t *testing.T) {
 	app := setupTestApp(t)
 	steps := []models.RecordedStep{{Index: 0, Action: models.ActionNavigate, Value: "http://chhotu-bin.infy.uk"}}
 	flow, _ := app.CreateRecordedFlow("Flow", "", "http://chhotu-bin.infy.uk", steps)
-	sched, err := app.CreateSchedule(ScheduleParams{Name: "S", CronExpr: "0 * * * *", FlowID: flow.ID, URL: "http://chhotu-bin.infy.uk", ProxyConfig: models.ProxyConfig{}, Priority: 5, Headless: false, Tags: nil})
+	sched, err := app.CreateSchedule(ScheduleParams{Name: "S", CronExpr: "0 * * * *", FlowID: flow.ID, URL: "http://chhotu-bin.infy.uk", ProxyConfig: models.ProxyConfig{}, Priority: 5, Tags: nil})
 	if err != nil {
 		t.Fatalf("CreateSchedule: %v", err)
 	}
@@ -1927,11 +1927,11 @@ func TestAppUpdateSchedule(t *testing.T) {
 	app := setupTestApp(t)
 	steps := []models.RecordedStep{{Index: 0, Action: models.ActionNavigate, Value: "http://chhotu-bin.infy.uk"}}
 	flow, _ := app.CreateRecordedFlow("Flow", "", "http://chhotu-bin.infy.uk", steps)
-	sched, err := app.CreateSchedule(ScheduleParams{Name: "S", CronExpr: "0 * * * *", FlowID: flow.ID, URL: "http://chhotu-bin.infy.uk", ProxyConfig: models.ProxyConfig{}, Priority: 5, Headless: false, Tags: nil})
+	sched, err := app.CreateSchedule(ScheduleParams{Name: "S", CronExpr: "0 * * * *", FlowID: flow.ID, URL: "http://chhotu-bin.infy.uk", ProxyConfig: models.ProxyConfig{}, Priority: 5, Tags: nil})
 	if err != nil {
 		t.Fatalf("CreateSchedule: %v", err)
 	}
-	err = app.UpdateSchedule(sched.ID, ScheduleParams{Name: "Updated", CronExpr: "0 0 * * *", FlowID: flow.ID, URL: "http://chhotu-bin.infy.uk", ProxyConfig: models.ProxyConfig{}, Priority: 5, Headless: false, Tags: nil}, true)
+	err = app.UpdateSchedule(sched.ID, ScheduleParams{Name: "Updated", CronExpr: "0 0 * * *", FlowID: flow.ID, URL: "http://chhotu-bin.infy.uk", ProxyConfig: models.ProxyConfig{}, Priority: 5, Tags: nil}, true)
 	if err != nil {
 		t.Fatalf("UpdateSchedule: %v", err)
 	}

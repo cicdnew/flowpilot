@@ -144,7 +144,6 @@ export namespace main {
 	    Tags: string[];
 	    Timeout: number;
 	    LoggingPolicy?: models.TaskLoggingPolicy;
-	    Headless: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new CreateTaskParams(source);
@@ -161,7 +160,6 @@ export namespace main {
 	        this.Tags = source["Tags"];
 	        this.Timeout = source["Timeout"];
 	        this.LoggingPolicy = this.convertValues(source["LoggingPolicy"], models.TaskLoggingPolicy);
-	        this.Headless = source["Headless"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -344,7 +342,6 @@ export namespace main {
 	    URL: string;
 	    ProxyConfig: models.ProxyConfig;
 	    Priority: number;
-	    Headless: boolean;
 	    Tags: string[];
 	
 	    static createFrom(source: any = {}) {
@@ -359,7 +356,6 @@ export namespace main {
 	        this.URL = source["URL"];
 	        this.ProxyConfig = this.convertValues(source["ProxyConfig"], models.ProxyConfig);
 	        this.Priority = source["Priority"];
-	        this.Headless = source["Headless"];
 	        this.Tags = source["Tags"];
 	    }
 	
@@ -436,7 +432,6 @@ export namespace models {
 	    proxyCountry?: string;
 	    proxyFallback?: string;
 	    autoStart: boolean;
-	    headless?: boolean;
 	    timeout?: number;
 	    loggingPolicy?: TaskLoggingPolicy;
 	
@@ -455,7 +450,6 @@ export namespace models {
 	        this.proxyCountry = source["proxyCountry"];
 	        this.proxyFallback = source["proxyFallback"];
 	        this.autoStart = source["autoStart"];
-	        this.headless = source["headless"];
 	        this.timeout = source["timeout"];
 	        this.loggingPolicy = this.convertValues(source["loggingPolicy"], TaskLoggingPolicy);
 	    }
@@ -703,7 +697,6 @@ export namespace models {
 	    timeout?: number;
 	    tags?: string[];
 	    loggingPolicy?: TaskLoggingPolicy;
-	    headless: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new BatchTaskInput(source);
@@ -719,7 +712,6 @@ export namespace models {
 	        this.timeout = source["timeout"];
 	        this.tags = source["tags"];
 	        this.loggingPolicy = this.convertValues(source["loggingPolicy"], TaskLoggingPolicy);
-	        this.headless = source["headless"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -1072,7 +1064,6 @@ export namespace models {
 	    tags?: string[];
 	    batchId?: string;
 	    flowId?: string;
-	    headless: boolean;
 	    loggingPolicy?: TaskLoggingPolicy;
 	    webhookUrl?: string;
 	    webhookEvents?: string[];
@@ -1101,7 +1092,6 @@ export namespace models {
 	        this.tags = source["tags"];
 	        this.batchId = source["batchId"];
 	        this.flowId = source["flowId"];
-	        this.headless = source["headless"];
 	        this.loggingPolicy = this.convertValues(source["loggingPolicy"], TaskLoggingPolicy);
 	        this.webhookUrl = source["webhookUrl"];
 	        this.webhookEvents = source["webhookEvents"];
@@ -1501,7 +1491,6 @@ export namespace models {
 	    tags?: string[];
 	    timeout?: number;
 	    loggingPolicy?: TaskLoggingPolicy;
-	    headless?: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new RepeatTaskInput(source);
@@ -1519,7 +1508,6 @@ export namespace models {
 	        this.tags = source["tags"];
 	        this.timeout = source["timeout"];
 	        this.loggingPolicy = this.convertValues(source["loggingPolicy"], TaskLoggingPolicy);
-	        this.headless = source["headless"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -1548,7 +1536,6 @@ export namespace models {
 	    url: string;
 	    proxy: ProxyConfig;
 	    priority: number;
-	    headless: boolean;
 	    tags?: string[];
 	    enabled: boolean;
 	    // Go type: time
@@ -1573,7 +1560,6 @@ export namespace models {
 	        this.url = source["url"];
 	        this.proxy = this.convertValues(source["proxy"], ProxyConfig);
 	        this.priority = source["priority"];
-	        this.headless = source["headless"];
 	        this.tags = source["tags"];
 	        this.enabled = source["enabled"];
 	        this.lastRunAt = this.convertValues(source["lastRunAt"], null);

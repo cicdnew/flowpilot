@@ -23,7 +23,6 @@ type mcpBatchFromFlowInput struct {
 	Priority       int      `json:"priority,omitempty"`
 	Tags           []string `json:"tags,omitempty"`
 	AutoStart      bool     `json:"autoStart,omitempty"`
-	Headless       *bool    `json:"headless,omitempty" jsonschema:"default true"`
 	Timeout        int      `json:"timeout,omitempty"`
 }
 
@@ -37,10 +36,9 @@ type mcpFlowTaskInput struct {
 }
 
 type mcpPlayFlowInput struct {
-	FlowID   string `json:"flowId" jsonschema:"recorded flow id"`
-	URL      string `json:"url,omitempty" jsonschema:"override start URL"`
-	Headless *bool  `json:"headless,omitempty" jsonschema:"default true"`
-	Timeout  int    `json:"timeout,omitempty"`
+	FlowID  string `json:"flowId" jsonschema:"recorded flow id"`
+	URL     string `json:"url,omitempty" jsonschema:"override start URL"`
+	Timeout int    `json:"timeout,omitempty"`
 }
 
 type mcpPathInput struct {
@@ -53,7 +51,6 @@ type mcpScheduleInput struct {
 	FlowID   string   `json:"flowId" jsonschema:"recorded flow to run"`
 	URL      string   `json:"url,omitempty"`
 	Priority int      `json:"priority,omitempty"`
-	Headless *bool    `json:"headless,omitempty" jsonschema:"default true"`
 	Tags     []string `json:"tags,omitempty"`
 }
 
@@ -103,27 +100,19 @@ type mcpRetentionInput struct {
 	RetentionDays int `json:"retentionDays" jsonschema:"delete finished tasks older than this many days"`
 }
 
-func boolOr(v *bool, def bool) bool {
-	if v == nil {
-		return def
-	}
-	return *v
-}
-
 func registerBatchAndFlowTools(s *mcp.Server, a *App) {
-	addMCPTool(s, "create_batch", "Create many tasks as one batch (headless by default per task).", func(_ context.Context, in mcpBatchInput) (any, error) {
+	addMCPTool(s, "create_batch", "Create many tasks as one batch.", func(_ context.Context, in mcpBatchInput) (any, error) {
 		inputs := make([]models.BatchTaskInput, 0, len(in.Tasks))
 		for _, t := range in.Tasks {
 			p := t.params(false)
 			inputs = append(inputs, models.BatchTaskInput{Name: p.Name, URL: p.URL, Steps: p.Steps, Proxy: p.ProxyConfig,
-				Priority: p.Priority, Timeout: p.Timeout, Tags: p.Tags, LoggingPolicy: p.LoggingPolicy, Headless: p.Headless})
+				Priority: p.Priority, Timeout: p.Timeout, Tags: p.Tags, LoggingPolicy: p.LoggingPolicy})
 		}
 		return a.CreateBatch(inputs, in.AutoStart)
 	})
 	addMCPTool(s, "create_batch_from_flow", "Create one task per URL from a recorded flow.", func(_ context.Context, in mcpBatchFromFlowInput) (any, error) {
-		headless := boolOr(in.Headless, true)
 		return a.CreateBatchFromFlow(models.AdvancedBatchInput{FlowID: in.FlowID, URLs: in.URLs, NamingTemplate: in.NamingTemplate,
-			Priority: in.Priority, Tags: in.Tags, AutoStart: in.AutoStart, Headless: &headless, Timeout: in.Timeout})
+			Priority: in.Priority, Tags: in.Tags, AutoStart: in.AutoStart, Timeout: in.Timeout})
 	})
 	addMCPTool(s, "list_batches", "List batch groups.", func(context.Context, mcpEmpty) (any, error) { return a.ListBatchGroups() })
 	addMCPTool(s, "get_batch_progress", "Progress counters for a batch.", func(_ context.Context, in mcpID) (any, error) { return a.GetBatchProgress(in.ID) })
@@ -138,14 +127,14 @@ func registerBatchAndFlowTools(s *mcp.Server, a *App) {
 		return a.CreateTaskFromFlow(CreateTaskFromFlowParams{FlowID: in.FlowID, Name: in.Name, URL: in.URL, Priority: in.Priority, Tags: in.Tags, AutoStart: in.AutoStart})
 	})
 	addMCPTool(s, "play_flow", "Run a recorded flow immediately as a task.", func(_ context.Context, in mcpPlayFlowInput) (any, error) {
-		return a.PlayRecordedFlow(in.FlowID, in.URL, boolOr(in.Headless, true), in.Timeout, nil)
+		return a.PlayRecordedFlow(in.FlowID, in.URL, in.Timeout, nil)
 	})
 	addMCPTool(s, "import_flow", "Import an exported flow or task JSON file from disk.", func(_ context.Context, in mcpPathInput) (any, error) { return a.ImportFlowWithWarnings(in.Path) })
 	addMCPTool(s, "export_flow", "Export a recorded flow to a JSON file and return its path.", func(_ context.Context, in mcpID) (any, error) { return a.ExportFlow(in.ID) })
 
 	addMCPTool(s, "list_schedules", "List cron schedules.", func(context.Context, mcpEmpty) (any, error) { return a.ListSchedules() })
 	addMCPTool(s, "create_schedule", "Schedule a recorded flow with a cron expression.", func(_ context.Context, in mcpScheduleInput) (any, error) {
-		return a.CreateSchedule(ScheduleParams{Name: in.Name, CronExpr: in.CronExpr, FlowID: in.FlowID, URL: in.URL, Priority: in.Priority, Headless: boolOr(in.Headless, true), Tags: in.Tags})
+		return a.CreateSchedule(ScheduleParams{Name: in.Name, CronExpr: in.CronExpr, FlowID: in.FlowID, URL: in.URL, Priority: in.Priority, Tags: in.Tags})
 	})
 	addMCPTool(s, "toggle_schedule", "Enable or disable a schedule.", func(_ context.Context, in mcpToggleInput) (any, error) {
 		return "ok", a.ToggleSchedule(in.ID, in.Enabled)
@@ -219,8 +208,8 @@ func registerInfraTools(s *mcp.Server, a *App) {
 
 func newMCPServer(a *App, version string) *mcp.Server {
 	s := mcp.NewServer(&mcp.Implementation{Name: mcpServerName, Title: "FlowPilot browser automation", Version: version}, &mcp.ServerOptions{
-		Instructions: "FlowPilot runs browser automation tasks. Typical loop: list_step_actions -> run_task (or create_task + start_task + wait_for_task) -> get_task. " +
-			"Tasks are headless by default; pass headless=false for a visible browser. Use get_observability for health, queue, pool, plugin and step-latency metrics.",
+		Instructions: "FlowPilot runs browser automation tasks in a visible browser window. Typical loop: list_step_actions -> run_task (or create_task + start_task + wait_for_task) -> get_task. " +
+			"Use get_observability for health, queue, pool, plugin and step-latency metrics.",
 	})
 	registerTaskTools(s, a)
 	registerBatchAndFlowTools(s, a)

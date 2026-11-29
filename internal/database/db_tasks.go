@@ -29,6 +29,10 @@ const (
 	errMarshalWebhookEvents = "marshal webhook events: %w"
 	errEncryptProxyUsername = "encrypt proxy username: %w"
 	errEncryptProxyPassword = "encrypt proxy password: %w"
+	taskFullColumns         = `id, name, url, steps, batch_id, flow_id, proxy_server, proxy_username, proxy_password, proxy_geo, proxy_protocol,
+		priority, status, retry_count, max_retries, timeout_seconds, error, result, tags, logging_policy, created_at, started_at, completed_at, webhook_url, webhook_events`
+	taskSummaryColumns      = `id, name, url, batch_id, flow_id, proxy_server, proxy_geo, proxy_protocol,
+		priority, status, retry_count, max_retries, timeout_seconds, error, tags, logging_policy, created_at, started_at, completed_at`
 )
 
 // TaskUpdateParams holds parameters for updating a task.
@@ -109,10 +113,9 @@ func (db *DB) scanTask(row scanner) (*models.Task, error) {
 	var t models.Task
 	var stepsJSON, resultJSON, tagsJSON, loggingPolicyJSON, webhookEventsJSON string
 	var startedAt, completedAt sql.NullTime
-	var headlessInt int
 
 	err := row.Scan(
-		&t.ID, &t.Name, &t.URL, &stepsJSON, &t.BatchID, &t.FlowID, &headlessInt,
+		&t.ID, &t.Name, &t.URL, &stepsJSON, &t.BatchID, &t.FlowID,
 		&t.Proxy.Server, &t.Proxy.Username, &t.Proxy.Password, &t.Proxy.Geo, &t.Proxy.Protocol,
 		&t.Priority, &t.Status, &t.RetryCount, &t.MaxRetries, &t.Timeout, &t.Error,
 		&resultJSON, &tagsJSON, &loggingPolicyJSON, &t.CreatedAt, &startedAt, &completedAt,
@@ -128,8 +131,6 @@ func (db *DB) scanTask(row scanner) (*models.Task, error) {
 	if completedAt.Valid {
 		t.CompletedAt = &completedAt.Time
 	}
-
-	t.Headless = headlessInt != 0
 
 	if err := db.parseTaskJSON(&t, stepsJSON, resultJSON, tagsJSON, loggingPolicyJSON, webhookEventsJSON); err != nil {
 		return nil, err
@@ -150,10 +151,9 @@ func (db *DB) scanTaskSummary(row scanner) (*models.Task, error) {
 	var t models.Task
 	var tagsJSON, loggingPolicyJSON string
 	var startedAt, completedAt sql.NullTime
-	var headlessInt int
 
 	err := row.Scan(
-		&t.ID, &t.Name, &t.URL, &t.BatchID, &t.FlowID, &headlessInt,
+		&t.ID, &t.Name, &t.URL, &t.BatchID, &t.FlowID,
 		&t.Proxy.Server, &t.Proxy.Geo, &t.Proxy.Protocol,
 		&t.Priority, &t.Status, &t.RetryCount, &t.MaxRetries, &t.Timeout, &t.Error,
 		&tagsJSON, &loggingPolicyJSON, &t.CreatedAt, &startedAt, &completedAt,
@@ -168,8 +168,6 @@ func (db *DB) scanTaskSummary(row scanner) (*models.Task, error) {
 	if completedAt.Valid {
 		t.CompletedAt = &completedAt.Time
 	}
-
-	t.Headless = headlessInt != 0
 
 	if tagsJSON != "" {
 		if err := json.Unmarshal([]byte(tagsJSON), &t.Tags); err != nil {
@@ -214,20 +212,15 @@ func (db *DB) CreateTask(ctx context.Context, task models.Task) error {
 		return fmt.Errorf(errEncryptProxyPassword, err)
 	}
 
-	headless := 1
-	if !task.Headless {
-		headless = 0
-	}
-
 	webhookEventsJSON, err := json.Marshal(task.WebhookEvents)
 	if err != nil {
 		return fmt.Errorf(errMarshalWebhookEvents, err)
 	}
 
 	_, err = db.conn.ExecContext(ctx, `
-		INSERT INTO tasks (id, name, url, steps, batch_id, flow_id, headless, proxy_server, proxy_username, proxy_password, proxy_geo, proxy_protocol, priority, status, max_retries, timeout_seconds, tags, logging_policy, webhook_url, webhook_events, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		task.ID, task.Name, task.URL, string(stepsJSON), task.BatchID, task.FlowID, headless,
+		INSERT INTO tasks (id, name, url, steps, batch_id, flow_id, proxy_server, proxy_username, proxy_password, proxy_geo, proxy_protocol, priority, status, max_retries, timeout_seconds, tags, logging_policy, webhook_url, webhook_events, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		task.ID, task.Name, task.URL, string(stepsJSON), task.BatchID, task.FlowID,
 		task.Proxy.Server, encUsername, encPassword, task.Proxy.Geo, task.Proxy.Protocol,
 		task.Priority, task.Status, task.MaxRetries, task.Timeout, string(tagsJSON), string(loggingPolicyJSON),
 		task.WebhookURL, string(webhookEventsJSON), task.CreatedAt,
@@ -265,15 +258,10 @@ func (db *DB) CreateTaskTx(ctx context.Context, tx *sql.Tx, task models.Task) er
 		return fmt.Errorf(errEncryptProxyPassword, err)
 	}
 
-	headless := 1
-	if !task.Headless {
-		headless = 0
-	}
-
 	_, err = tx.ExecContext(ctx, `
-		INSERT INTO tasks (id, name, url, steps, batch_id, flow_id, headless, proxy_server, proxy_username, proxy_password, proxy_geo, proxy_protocol, priority, status, max_retries, timeout_seconds, tags, logging_policy, webhook_url, webhook_events, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		task.ID, task.Name, task.URL, string(stepsJSON), task.BatchID, task.FlowID, headless,
+		INSERT INTO tasks (id, name, url, steps, batch_id, flow_id, proxy_server, proxy_username, proxy_password, proxy_geo, proxy_protocol, priority, status, max_retries, timeout_seconds, tags, logging_policy, webhook_url, webhook_events, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		task.ID, task.Name, task.URL, string(stepsJSON), task.BatchID, task.FlowID,
 		task.Proxy.Server, encUsername, encPassword, task.Proxy.Geo, task.Proxy.Protocol,
 		task.Priority, task.Status, task.MaxRetries, task.Timeout, string(tagsJSON), string(loggingPolicyJSON),
 		task.WebhookURL, string(webhookEventsJSON), task.CreatedAt,
@@ -285,9 +273,7 @@ func (db *DB) CreateTaskTx(ctx context.Context, tx *sql.Tx, task models.Task) er
 }
 
 func (db *DB) GetTask(ctx context.Context, id string) (*models.Task, error) {
-	row := db.readConn.QueryRowContext(ctx, `SELECT id, name, url, steps, batch_id, flow_id, headless, proxy_server, proxy_username, proxy_password, proxy_geo, proxy_protocol,
-		priority, status, retry_count, max_retries, timeout_seconds, error, result, tags, logging_policy, created_at, started_at, completed_at, webhook_url, webhook_events
-		FROM tasks WHERE id = ?`, id)
+	row := db.readConn.QueryRowContext(ctx, `SELECT `+taskFullColumns+` FROM tasks WHERE id = ?`, id)
 	task, err := db.scanTask(row)
 	if err != nil {
 		return nil, fmt.Errorf("get task %s: %w", id, err)
@@ -296,9 +282,7 @@ func (db *DB) GetTask(ctx context.Context, id string) (*models.Task, error) {
 }
 
 func (db *DB) ListTasks(ctx context.Context) ([]models.Task, error) {
-	rows, err := db.readConn.QueryContext(ctx, `SELECT id, name, url, steps, batch_id, flow_id, headless, proxy_server, proxy_username, proxy_password, proxy_geo, proxy_protocol,
-		priority, status, retry_count, max_retries, timeout_seconds, error, result, tags, logging_policy, created_at, started_at, completed_at, webhook_url, webhook_events
-		FROM tasks ORDER BY priority DESC, created_at DESC`)
+	rows, err := db.readConn.QueryContext(ctx, `SELECT `+taskFullColumns+` FROM tasks ORDER BY priority DESC, created_at DESC`)
 	if err != nil {
 		return nil, fmt.Errorf("query tasks: %w", err)
 	}
@@ -319,9 +303,7 @@ func (db *DB) ListTasks(ctx context.Context) ([]models.Task, error) {
 }
 
 func (db *DB) ListTasksByStatus(ctx context.Context, status models.TaskStatus) ([]models.Task, error) {
-	rows, err := db.readConn.QueryContext(ctx, `SELECT id, name, url, steps, batch_id, flow_id, headless, proxy_server, proxy_username, proxy_password, proxy_geo, proxy_protocol,
-		priority, status, retry_count, max_retries, timeout_seconds, error, result, tags, logging_policy, created_at, started_at, completed_at, webhook_url, webhook_events
-		FROM tasks WHERE status = ? ORDER BY priority DESC, created_at DESC`, status)
+	rows, err := db.readConn.QueryContext(ctx, `SELECT `+taskFullColumns+` FROM tasks WHERE status = ? ORDER BY priority DESC, created_at DESC`, status)
 	if err != nil {
 		return nil, fmt.Errorf("query tasks by status %s: %w", status, err)
 	}
@@ -570,9 +552,7 @@ func (db *DB) ListTasksPaginated(ctx context.Context, page, pageSize int, status
 	totalPages := (total + pageSize - 1) / pageSize
 	offset := (page - 1) * pageSize
 
-	query := `SELECT id, name, url, batch_id, flow_id, headless, proxy_server, proxy_geo, proxy_protocol,
-		priority, status, retry_count, max_retries, timeout_seconds, error, tags, logging_policy, created_at, started_at, completed_at
-		FROM tasks ` + where + ` ORDER BY priority DESC, created_at DESC LIMIT ? OFFSET ?`
+	query := `SELECT ` + taskSummaryColumns + ` FROM tasks ` + where + ` ORDER BY priority DESC, created_at DESC LIMIT ? OFFSET ?`
 	queryArgs := make([]any, 0, len(args)+2)
 	queryArgs = append(queryArgs, args...)
 	queryArgs = append(queryArgs, pageSize, offset)
@@ -607,9 +587,7 @@ func (db *DB) ListTasksPaginated(ctx context.Context, page, pageSize int, status
 // ListStaleTasks returns tasks stuck in "running" or "queued" status.
 // These are typically left over from a previous crash and need recovery.
 func (db *DB) ListStaleTasks(ctx context.Context) ([]models.Task, error) {
-	rows, err := db.readConn.QueryContext(ctx, `SELECT id, name, url, steps, batch_id, flow_id, headless, proxy_server, proxy_username, proxy_password, proxy_geo, proxy_protocol,
-		priority, status, retry_count, max_retries, timeout_seconds, error, result, tags, logging_policy, created_at, started_at, completed_at, webhook_url, webhook_events
-		FROM tasks WHERE status IN (?, ?) ORDER BY priority DESC, created_at ASC`,
+	rows, err := db.readConn.QueryContext(ctx, `SELECT `+taskFullColumns+` FROM tasks WHERE status IN (?, ?) ORDER BY priority DESC, created_at ASC`,
 		models.TaskStatusRunning, models.TaskStatusQueued)
 	if err != nil {
 		return nil, fmt.Errorf("query stale tasks: %w", err)

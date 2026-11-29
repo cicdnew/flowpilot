@@ -51,7 +51,6 @@ type Config struct {
 	PollInterval        time.Duration // interval between pending-task polls (default 30s)
 	HealthCheckInterval int           // proxy health check interval in seconds (default 300)
 	MaxProxyFailures    int           // max proxy failures before marking unhealthy (default 3)
-	Headless            bool          // when true, force all tasks headless; false = let task.Headless decide
 }
 
 // Tool represents a callable function that the LLM can invoke.
@@ -132,7 +131,6 @@ func New(cfg Config) (*CopilotFlow, error) {
 		db.Close()
 		return nil, fmt.Errorf("init browser runner: %w", err)
 	}
-	runner.SetForceHeadless(cfg.Headless)
 
 	if cfg.MaxConcurrency <= 0 {
 		cfg.MaxConcurrency = 10
@@ -225,9 +223,9 @@ func (c *CopilotFlow) IsConnected() bool {
 	return c.provider != nil
 }
 
-// RunTask creates a task with the given name, URL, and headless flag, persists it
+// RunTask creates a task with the given name and URL, persists it
 // to the database, submits it to the execution queue, and returns the task ID.
-func (c *CopilotFlow) RunTask(ctx context.Context, name, url string, headless bool) (string, error) {
+func (c *CopilotFlow) RunTask(ctx context.Context, name, url string) (string, error) {
 	if name == "" {
 		name = "tui-task"
 	}
@@ -243,7 +241,6 @@ func (c *CopilotFlow) RunTask(ctx context.Context, name, url string, headless bo
 		Status:     models.TaskStatusPending,
 		Priority:   models.PriorityNormal,
 		MaxRetries: 1,
-		Headless:   headless,
 		CreatedAt:  time.Now(),
 	}
 
@@ -254,13 +251,6 @@ func (c *CopilotFlow) RunTask(ctx context.Context, name, url string, headless bo
 		return "", fmt.Errorf("submit task: %w", err)
 	}
 	return task.ID, nil
-}
-
-// SetHeadless updates the global headless flag on the browser runner at runtime.
-// When true, all tasks are forced into headless mode regardless of their own Headless field.
-// When false, each task controls its own headless mode via task.Headless.
-func (c *CopilotFlow) SetHeadless(headless bool) {
-	c.runner.SetForceHeadless(headless)
 }
 
 // CurrentModel returns the current model name.
@@ -467,11 +457,6 @@ func (c *CopilotFlow) registerTools() {
 						},
 						"required": []string{"action"},
 					},
-				},
-				"headless": map[string]any{
-					"type":        "boolean",
-					"description": "Run in headless mode (no visible browser window). Default false = show browser.",
-					"default":     false,
 				},
 			},
 			"required": []string{"name", "url", "steps"},

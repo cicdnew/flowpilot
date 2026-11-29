@@ -43,18 +43,18 @@ func testSite(t *testing.T) *httptest.Server {
 	return srv
 }
 
-func startHeadlessApp(t *testing.T) *App {
+func startCLIApp(t *testing.T) *App {
 	t.Helper()
 	crypto.ResetForTest()
 	t.Cleanup(crypto.ResetForTest)
 	a := NewApp()
-	a.headless = true
+	a.noGUI = true
 	a.dataDirOverride = t.TempDir()
 	ctx, cancel := context.WithCancel(context.Background())
 	a.startup(ctx)
 	if a.initErr != nil {
 		cancel()
-		t.Fatalf("headless startup: %v", a.initErr)
+		t.Fatalf("CLI startup: %v", a.initErr)
 	}
 	t.Cleanup(func() {
 		a.cleanup()
@@ -129,7 +129,7 @@ func extractSteps(url string) []map[string]any {
 func TestMCPFullControlEndToEnd(t *testing.T) {
 	requireChromeForMCP(t)
 	site := testSite(t)
-	a := startHeadlessApp(t)
+	a := startCLIApp(t)
 	cs := connectInMemory(t, a)
 	ctx := context.Background()
 
@@ -156,29 +156,17 @@ func TestMCPFullControlEndToEnd(t *testing.T) {
 		t.Fatalf("step catalog: %v", actions)
 	}
 
-	t.Run("run_task headless", func(t *testing.T) {
-		got := callTool[waitResult](t, cs, "run_task", map[string]any{
-			"name": "mcp headless", "url": site.URL + "/headless", "steps": extractSteps(site.URL + "/headless"), "waitTimeoutSec": 90,
-		})
-		if !got.Finished || got.Task.Status != models.TaskStatusCompleted || !got.Task.Headless {
-			t.Fatalf("headless run: finished=%v status=%s headless=%v err=%s", got.Finished, got.Task.Status, got.Task.Headless, got.Task.Error)
-		}
-		if got.Task.Result.ExtractedData["greeting"] != "Hello from /headless" || got.Task.Result.ExtractedData["title"] != "MCP Test /headless" {
-			t.Fatalf("extracted: %v", got.Task.Result.ExtractedData)
-		}
-	})
-
 	t.Run("run_task headed", func(t *testing.T) {
 		if runtime.GOOS == "linux" && os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == "" {
 			t.Skip("no display for a headed browser")
 		}
 		got := callTool[waitResult](t, cs, "run_task", map[string]any{
-			"name": "mcp headed", "url": site.URL + "/headed", "steps": extractSteps(site.URL + "/headed"), "headless": false, "waitTimeoutSec": 90,
+			"name": "mcp headed", "url": site.URL + "/headed", "steps": extractSteps(site.URL + "/headed"), "waitTimeoutSec": 90,
 		})
-		if got.Task.Status != models.TaskStatusCompleted || got.Task.Headless {
-			t.Fatalf("headed run: status=%s headless=%v err=%s", got.Task.Status, got.Task.Headless, got.Task.Error)
+		if !got.Finished || got.Task.Status != models.TaskStatusCompleted {
+			t.Fatalf("headed run: finished=%v status=%s err=%s", got.Finished, got.Task.Status, got.Task.Error)
 		}
-		if got.Task.Result.ExtractedData["greeting"] != "Hello from /headed" {
+		if got.Task.Result.ExtractedData["greeting"] != "Hello from /headed" || got.Task.Result.ExtractedData["title"] != "MCP Test /headed" {
 			t.Fatalf("extracted: %v", got.Task.Result.ExtractedData)
 		}
 	})
@@ -292,7 +280,7 @@ func TestMCPFullControlEndToEnd(t *testing.T) {
 
 func TestMCPHTTPTransportRequiresToken(t *testing.T) {
 	requireChromeForMCP(t)
-	a := startHeadlessApp(t)
+	a := startCLIApp(t)
 	srv, err := startMCPHTTP(newMCPServer(a, "test"), "127.0.0.1:0", "s3cret")
 	if err != nil {
 		t.Fatal(err)
@@ -339,7 +327,7 @@ func TestMCPStdioBinary(t *testing.T) {
 		t.Fatalf("connect over stdio: %v", err)
 	}
 	defer cs.Close()
-	if init := cs.InitializeResult(); init.ServerInfo.Name != mcpServerName || !strings.Contains(init.Instructions, "headless") {
+	if init := cs.InitializeResult(); init.ServerInfo.Name != mcpServerName || !strings.Contains(init.Instructions, "visible browser") {
 		t.Fatalf("initialize: %+v", init)
 	}
 	got := callTool[waitResult](t, cs, "run_task", map[string]any{
@@ -370,16 +358,16 @@ func TestEmbeddedMCPInGUIModeUsesEnvAddress(t *testing.T) {
 		t.Fatalf("embedded MCP tools: %d %v", len(tools.Tools), err)
 	}
 
-	headless := &App{ctx: context.Background(), headless: true}
-	headless.startEmbeddedMCP()
-	if headless.mcpHTTP != nil {
-		t.Fatal("headless mode must not start a second embedded MCP server")
+	noGUIApp := &App{ctx: context.Background(), noGUI: true}
+	noGUIApp.startEmbeddedMCP()
+	if noGUIApp.mcpHTTP != nil {
+		t.Fatal("standalone MCP CLI mode must not start a second embedded MCP server")
 	}
 }
 
 func TestMCPBridgeForwardsToRunningInstance(t *testing.T) {
 	requireChromeForMCP(t)
-	a := startHeadlessApp(t)
+	a := startCLIApp(t)
 	srv, err := startMCPHTTP(newMCPServer(a, "test"), "127.0.0.1:0", "bridge-token")
 	if err != nil {
 		t.Fatal(err)

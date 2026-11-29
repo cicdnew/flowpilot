@@ -112,7 +112,6 @@ type mcpTaskInput struct {
 	Name          string                    `json:"name" jsonschema:"human readable task name"`
 	URL           string                    `json:"url" jsonschema:"start URL (http or https)"`
 	Steps         []models.TaskStep         `json:"steps" jsonschema:"ordered browser steps; call list_step_actions for valid action names"`
-	Headless      *bool                     `json:"headless,omitempty" jsonschema:"run without a visible browser window (default true); set false for a headed run"`
 	Priority      int                       `json:"priority,omitempty" jsonschema:"1 low, 5 normal (default), 10 high"`
 	Tags          []string                  `json:"tags,omitempty" jsonschema:"labels used for filtering"`
 	Timeout       int                       `json:"timeout,omitempty" jsonschema:"task timeout in seconds (0 uses the default)"`
@@ -123,13 +122,10 @@ type mcpTaskInput struct {
 func (in mcpTaskInput) params(autoStart bool) CreateTaskParams {
 	p := CreateTaskParams{
 		Name: in.Name, URL: in.URL, Steps: in.Steps, Priority: in.Priority, Tags: in.Tags,
-		Timeout: in.Timeout, LoggingPolicy: in.LoggingPolicy, AutoStart: autoStart, Headless: true,
+		Timeout: in.Timeout, LoggingPolicy: in.LoggingPolicy, AutoStart: autoStart,
 	}
 	if p.Priority == 0 {
 		p.Priority = int(models.PriorityNormal)
-	}
-	if in.Headless != nil {
-		p.Headless = *in.Headless
 	}
 	if in.Proxy != nil {
 		p.ProxyConfig = *in.Proxy
@@ -178,7 +174,7 @@ func registerTaskTools(s *mcp.Server, a *App) {
 	addMCPTool(s, "list_step_actions", "List every step action the runner accepts, including actions added by plugins.", func(context.Context, mcpEmpty) (any, error) {
 		return a.GetSupportedStepActions(), nil
 	})
-	addMCPTool(s, "create_task", "Create a browser automation task. Headless by default; pass headless=false for a visible browser.", func(_ context.Context, in mcpCreateTaskInput) (any, error) {
+	addMCPTool(s, "create_task", "Create a browser automation task (runs in a visible browser window).", func(_ context.Context, in mcpCreateTaskInput) (any, error) {
 		return a.CreateTask(in.params(in.AutoStart))
 	})
 	addMCPTool(s, "run_task", "Create a task, start it and wait until it finishes. Returns the final task with its result, logs and extracted data.", func(ctx context.Context, in mcpRunTaskInput) (any, error) {

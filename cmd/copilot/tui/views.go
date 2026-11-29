@@ -133,11 +133,7 @@ func (m Model) renderStatusBar() string {
 	if m.workerRunning {
 		worker = "worker:on"
 	}
-	browserMode := "browser:visible"
-	if m.headlessMode {
-		browserMode = "browser:headless"
-	}
-	hintText := hintStyle.Render(strings.Join(hints, " | ") + "   " + worker + "  " + browserMode)
+	hintText := hintStyle.Render(strings.Join(hints, " | ") + "   " + worker + "  browser:visible")
 	return statusBarStyle.Render(hintText)
 }
 

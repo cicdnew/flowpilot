@@ -491,7 +491,6 @@ func (c *CopilotFlow) toolRunTask(ctx context.Context, args map[string]any) (any
 	if url == "" {
 		return nil, fmt.Errorf("url is required")
 	}
-	headless, _ := args["headless"].(bool)
 
 	// Parse steps from the LLM arguments.
 	var steps []models.TaskStep
@@ -529,7 +528,6 @@ func (c *CopilotFlow) toolRunTask(ctx context.Context, args map[string]any) (any
 		Status:     models.TaskStatusPending,
 		Priority:   models.PriorityNormal,
 		MaxRetries: 1,
-		Headless:   headless,
 		CreatedAt:  time.Now(),
 	}
 
@@ -541,17 +539,12 @@ func (c *CopilotFlow) toolRunTask(ctx context.Context, args map[string]any) (any
 		return nil, fmt.Errorf("submit task: %w", err)
 	}
 
-	mode := "non-headless (visible browser)"
-	if headless {
-		mode = "headless"
-	}
-
 	return map[string]any{
 		"task_id": task.ID,
 		"name":    task.Name,
 		"url":     task.URL,
 		"steps":   len(task.Steps),
-		"mode":    mode,
+		"mode":    "visible browser",
 		"status":  "queued",
 	}, nil
 }

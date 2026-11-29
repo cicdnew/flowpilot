@@ -104,5 +104,4 @@ type RepeatTaskInput struct {
 	Tags          []string           `json:"tags,omitempty"`
 	Timeout       int                `json:"timeout,omitempty"`
 	LoggingPolicy *TaskLoggingPolicy `json:"loggingPolicy,omitempty"`
-	Headless      *bool              `json:"headless,omitempty"`
 }

@@ -41,6 +41,37 @@ func withAutomationFlags(opts []chromedp.ExecAllocatorOption) []chromedp.ExecAll
 	return append(out, automationFlags...)
 }
 
+var baseAllocatorFlags = []chromedp.ExecAllocatorOption{
+	chromedp.DisableGPU,
+	chromedp.Flag("js-flags", "--max-old-space-size=512"),
+	chromedp.Flag("disable-translate", true),
+}
+
+// DefaultAllocatorOptions returns Chrome exec allocator options configured for
+// headed execution by default, or headless when headless is true.
+func DefaultAllocatorOptions(headless bool) []chromedp.ExecAllocatorOption {
+	opts := make([]chromedp.ExecAllocatorOption, 0, len(chromedp.DefaultExecAllocatorOptions)+len(baseAllocatorFlags)+3)
+	opts = append(opts, chromedp.DefaultExecAllocatorOptions[:]...)
+	if headless {
+		opts = append(opts, chromedp.Headless)
+	} else {
+		// DefaultExecAllocatorOptions enables chromedp.Headless (which also hides
+		// scrollbars and mutes audio); clear all three for visible headed runs.
+		opts = append(opts,
+			chromedp.Flag("headless", false),
+			chromedp.Flag("hide-scrollbars", false),
+			chromedp.Flag("mute-audio", false),
+		)
+	}
+	return append(opts, baseAllocatorFlags...)
+}
+
+// HeadedAllocatorOptions returns Chrome exec allocator options optimized for
+// visible headed browser execution.
+func HeadedAllocatorOptions() []chromedp.ExecAllocatorOption {
+	return DefaultAllocatorOptions(false)
+}
+
 // jsString encodes s as a JavaScript string literal.
 func jsString(s string) string {
 	b, _ := json.Marshal(s)

@@ -10,7 +10,6 @@ type Schedule struct {
 	URL         string       `json:"url"`
 	ProxyConfig ProxyConfig  `json:"proxy"`
 	Priority    TaskPriority `json:"priority"`
-	Headless    bool         `json:"headless"`
 	Tags        []string     `json:"tags,omitempty"`
 	Enabled     bool         `json:"enabled"`
 	LastRunAt   *time.Time   `json:"lastRunAt,omitempty"`

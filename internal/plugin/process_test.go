@@ -47,7 +47,7 @@ func runFakePlugin(mode string) {
 			_ = json.Unmarshal(req.Params, &sc)
 			switch mode {
 			case "hang":
-				select {}
+				time.Sleep(time.Hour)
 			case "crash":
 				fmt.Fprintln(os.Stderr, "fatal: segfault in plugin")
 				os.Exit(2)

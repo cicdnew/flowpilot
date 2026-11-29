@@ -147,7 +147,6 @@ export interface Task {
   tags?: string[];
   batchId?: string;
   flowId?: string;
-  headless?: boolean;
   loggingPolicy?: TaskLoggingPolicy;
 }
 
@@ -274,7 +273,6 @@ export interface Schedule {
   url: string;
   proxy: ProxyConfig;
   priority: number;
-  headless: boolean;
   tags?: string[];
   enabled: boolean;
   lastRunAt?: string;

@@ -10,7 +10,6 @@
   let selectedFlowId = '';
   let url = '';
   let priority = 5;
-  let headless = true;
   let tagsInput = '';
   let proxyServer = '';
   let proxyProtocol = 'http';
@@ -100,7 +99,7 @@
       .filter(t => t.length > 0);
     try {
       errorMessage = '';
-      await CreateSchedule(main.ScheduleParams.createFrom({ Name: name, CronExpr: cronExpr, FlowID: selectedFlowId, URL: url, ProxyConfig: proxy, Priority: priority, Headless: headless, Tags: tags }));
+      await CreateSchedule(main.ScheduleParams.createFrom({ Name: name, CronExpr: cronExpr, FlowID: selectedFlowId, URL: url, ProxyConfig: proxy, Priority: priority, Tags: tags }));
       name = '';
       cronExpr = '';
       selectedFlowId = '';
@@ -197,13 +196,6 @@
           <option value={5}>Normal</option>
           <option value={10}>High</option>
         </select>
-      </div>
-      <div class="form-group">
-        <label for="sched-headless">Headless</label>
-        <label class="checkbox">
-          <input id="sched-headless" type="checkbox" bind:checked={headless} />
-          Run headless
-        </label>
       </div>
       <div class="form-group">
         <label for="sched-tags">Tags</label>

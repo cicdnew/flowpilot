@@ -1,8 +1,6 @@
 package browser
 
 import (
-	"context"
-
 	"flowpilot/internal/models"
 
 	"github.com/chromedp/chromedp"
@@ -27,12 +25,16 @@ func proxyPoolKey(proxyConfig models.ProxyConfig) string {
 	return string(proxyConfig.Protocol) + "://" + proxyConfig.Server
 }
 
-func (r *Runner) getPoolForProxy(ctx context.Context, proxyConfig models.ProxyConfig) (*BrowserPool, error) {
+func (r *Runner) getPoolForProxy(proxyConfig models.ProxyConfig) *BrowserPool {
 	r.mu.Lock()
 	basePool := r.pool
-	if proxyConfig.Server == "" || basePool == nil {
+	if basePool == nil {
 		r.mu.Unlock()
-		return basePool, nil
+		return nil
+	}
+	if proxyConfig.Server == "" {
+		r.mu.Unlock()
+		return basePool
 	}
 	if r.proxyPools == nil {
 		r.proxyPools = make(map[string]*BrowserPool)
@@ -40,7 +42,7 @@ func (r *Runner) getPoolForProxy(ctx context.Context, proxyConfig models.ProxyCo
 	key := proxyPoolKey(proxyConfig)
 	if pool := r.proxyPools[key]; pool != nil {
 		r.mu.Unlock()
-		return pool, nil
+		return pool
 	}
 	cfg := basePool.Config()
 	opts := basePool.Options()
@@ -52,7 +54,7 @@ func (r *Runner) getPoolForProxy(ctx context.Context, proxyConfig models.ProxyCo
 	pool := NewBrowserPool(cfg, opts)
 	r.proxyPools[key] = pool
 	r.mu.Unlock()
-	return pool, nil
+	return pool
 }
 
 func (r *Runner) stopProxyPools() {

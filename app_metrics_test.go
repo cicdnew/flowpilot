@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -111,5 +112,35 @@ func TestRateAlertRuleUsesRatio(t *testing.T) {
 	}
 	if !rule.Condition(app.monitor) {
 		t.Fatal("10% error-rate alert did not fire at a 21% error rate")
+	}
+}
+
+func TestAppInitBrowserAndPoolHeadedWiring(t *testing.T) {
+	for _, noGUI := range []bool{false, true} {
+		name := "gui"
+		if noGUI {
+			name = "no-gui-cli"
+		}
+		t.Run(name, func(t *testing.T) {
+			app := NewApp()
+			app.noGUI = noGUI
+			app.dataDir = t.TempDir()
+			app.config.BrowserPoolSize = 3
+			app.config.BrowserMaxTabs = 4
+			if err := app.initBrowserAndPool(context.Background()); err != nil {
+				t.Fatalf("initBrowserAndPool: %v", err)
+			}
+			defer app.cleanup()
+
+			if app.runner.IsHeadless() {
+				t.Fatal("desktop/MCP runner must default to headed mode even in no-GUI CLI mode")
+			}
+			if shared := app.getSharedPoolMetrics(); shared.MaxBrowsers != 3 {
+				t.Fatalf("shared MaxBrowsers = %d, want 3", shared.MaxBrowsers)
+			}
+			if proxyMetrics := app.getProxyPoolMetrics(); proxyMetrics.Pools != 0 {
+				t.Fatalf("initial proxy pool count = %d, want 0", proxyMetrics.Pools)
+			}
+		})
 	}
 }

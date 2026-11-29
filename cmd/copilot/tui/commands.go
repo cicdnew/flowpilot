@@ -19,8 +19,6 @@ func GetCommandActions() map[string]func(m Model, args []string) (Model, tea.Cmd
 		"/worker-start":  actionWorkerStart,
 		"/worker-stop":   actionWorkerStop,
 		"/worker-status": actionWorkerStatus,
-		"/headless":      actionHeadless,
-		"/no-headless":   actionNoHeadless,
 		"/run-task":      actionRunTask,
 	}
 }
@@ -124,23 +122,6 @@ func actionWorkerStatus(m Model, args []string) (Model, tea.Cmd) {
 	return m, func() tea.Msg { return WorkerStatusRequestMsg{} }
 }
 
-// actionHeadless toggles headless mode. Args: "on"|"off" (default toggles to "on").
-func actionHeadless(m Model, args []string) (Model, tea.Cmd) {
-	headless := true // default: switch to headless
-	if len(args) > 0 {
-		switch args[0] {
-		case "off", "false", "no":
-			headless = false
-		}
-	}
-	return m, func() tea.Msg { return SetHeadlessModeMsg{Headless: headless} }
-}
-
-// actionNoHeadless switches to visible-browser mode.
-func actionNoHeadless(m Model, args []string) (Model, tea.Cmd) {
-	return m, func() tea.Msg { return SetHeadlessModeMsg{Headless: false} }
-}
-
 // actionRunTask creates and immediately runs a task.
 // Usage: /run-task <url> [name]
 func actionRunTask(m Model, args []string) (Model, tea.Cmd) {
@@ -155,9 +136,8 @@ func actionRunTask(m Model, args []string) (Model, tea.Cmd) {
 	}
 	return m, func() tea.Msg {
 		return RunTaskRequestMsg{
-			Name:     name,
-			URL:      url,
-			Headless: m.headlessMode,
+			Name: name,
+			URL:  url,
 		}
 	}
 }
@@ -184,16 +164,10 @@ type WorkerStartRequestMsg struct{}
 type WorkerStopRequestMsg struct{}
 type WorkerStatusRequestMsg struct{}
 
-// SetHeadlessModeMsg switches the global headless/visible-browser mode.
-type SetHeadlessModeMsg struct {
-	Headless bool
-}
-
 // RunTaskRequestMsg asks the copilot to create and run a single task immediately.
 type RunTaskRequestMsg struct {
-	Name     string
-	URL      string
-	Headless bool
+	Name string
+	URL  string
 }
 
 // ProcessSlashCommand handles a slash command from input.
@@ -223,8 +197,6 @@ func InitializeCommands() []Command {
 		{Name: "/worker-start", Description: "Start background task worker"},
 		{Name: "/worker-stop", Description: "Stop background task worker"},
 		{Name: "/worker-status", Description: "Show worker status"},
-		{Name: "/headless", Description: "Switch to headless mode (no browser window)"},
-		{Name: "/no-headless", Description: "Switch to visible browser mode"},
 		{Name: "/run-task", Description: "Run a task immediately: /run-task <url> [name]"},
 	}
 }

@@ -70,11 +70,6 @@ func (e *Engine) CreateRepeatedTasks(ctx context.Context, input models.RepeatTas
 			adjustedSteps[sIdx] = stepCopy
 		}
 
-		headless := true
-		if input.Headless != nil {
-			headless = *input.Headless
-		}
-
 		task := models.Task{
 			ID:            uuid.New().String(),
 			Name:          taskName,
@@ -87,7 +82,6 @@ func (e *Engine) CreateRepeatedTasks(ctx context.Context, input models.RepeatTas
 			Tags:          input.Tags,
 			CreatedAt:     time.Now(),
 			BatchID:       batchID,
-			Headless:      headless,
 			Timeout:       input.Timeout,
 			LoggingPolicy: input.LoggingPolicy,
 		}

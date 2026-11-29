@@ -256,22 +256,6 @@ func TestCreateBatchFromFlow_NavigateStepPreservesExplicitURL(t *testing.T) {
 	}
 }
 
-func TestCreateBatchFromFlow_HeadlessDefault(t *testing.T) {
-	db := setupTestDB(t)
-	engine := New(db)
-	flow := makeFlow()
-	input := makeBatchInput([]string{"http://chhotu-bin.infy.uk"})
-
-	_, tasks, err := engine.CreateBatchFromFlow(context.Background(), flow, input)
-	if err != nil {
-		t.Fatalf("CreateBatchFromFlow: %v", err)
-	}
-
-	if !tasks[0].Headless {
-		t.Error("batch-created tasks should default to Headless=true")
-	}
-}
-
 func TestCreateBatchFromFlow_ProxyConfigPropagated(t *testing.T) {
 	db := setupTestDB(t)
 	engine := New(db)
@@ -492,81 +476,6 @@ func TestParseCSVURLs(t *testing.T) {
 				t.Errorf("count: got %d, want %d", len(urls), tc.want)
 			}
 		})
-	}
-}
-
-func boolPtr(v bool) *bool {
-	return &v
-}
-
-func TestCreateBatchFromFlow_HeadlessExplicitFalse(t *testing.T) {
-	db := setupTestDB(t)
-	engine := New(db)
-	flow := makeFlow()
-	input := makeBatchInput([]string{"http://chhotu-bin.infy.uk"})
-	input.Headless = boolPtr(false)
-
-	_, tasks, err := engine.CreateBatchFromFlow(context.Background(), flow, input)
-	if err != nil {
-		t.Fatalf("CreateBatchFromFlow: %v", err)
-	}
-
-	if tasks[0].Headless {
-		t.Error("expected Headless=false when explicitly set to false")
-	}
-}
-
-func TestCreateBatchFromFlow_HeadlessExplicitTrue(t *testing.T) {
-	db := setupTestDB(t)
-	engine := New(db)
-	flow := makeFlow()
-	input := makeBatchInput([]string{"http://chhotu-bin.infy.uk"})
-	input.Headless = boolPtr(true)
-
-	_, tasks, err := engine.CreateBatchFromFlow(context.Background(), flow, input)
-	if err != nil {
-		t.Fatalf("CreateBatchFromFlow: %v", err)
-	}
-
-	if !tasks[0].Headless {
-		t.Error("expected Headless=true when explicitly set to true")
-	}
-}
-
-func TestCreateBatchFromFlow_HeadlessNilDefaultsTrue(t *testing.T) {
-	db := setupTestDB(t)
-	engine := New(db)
-	flow := makeFlow()
-	input := makeBatchInput([]string{"http://chhotu-bin.infy.uk"})
-	input.Headless = nil // explicitly nil
-
-	_, tasks, err := engine.CreateBatchFromFlow(context.Background(), flow, input)
-	if err != nil {
-		t.Fatalf("CreateBatchFromFlow: %v", err)
-	}
-
-	if !tasks[0].Headless {
-		t.Error("expected Headless=true when nil (backwards compatible default)")
-	}
-}
-
-func TestBatchHeadlessHelper(t *testing.T) {
-	// nil -> true
-	input := models.AdvancedBatchInput{}
-	if !input.BatchHeadless() {
-		t.Error("BatchHeadless() should return true for nil")
-	}
-
-	// explicit true
-	input.Headless = boolPtr(true)
-	if !input.BatchHeadless() {
-		t.Error("BatchHeadless() should return true for *true")
-	}
-
-	// explicit false
-	input.Headless = boolPtr(false)
-	if input.BatchHeadless() {
-		t.Error("BatchHeadless() should return false for *false")
 	}
 }
 

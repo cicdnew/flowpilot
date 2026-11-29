@@ -52,10 +52,10 @@ func (a *App) GetSystemHealth() monitoring.HealthStatus {
 			return monitoring.Component{Status: "healthy", Message: "Running"}
 		},
 		"browser_pool": func() monitoring.Component {
-			if a.pool == nil {
+			stats := a.getSharedPoolMetrics()
+			if a.pool == nil && stats.MaxBrowsers == 0 {
 				return monitoring.Component{Status: "degraded", Message: "Browser pool not initialized"}
 			}
-			stats := a.pool.Stats()
 			if stats.TotalBrowsers > stats.MaxBrowsers {
 				return monitoring.Component{Status: "degraded", Message: "Browser pool over capacity"}
 			}

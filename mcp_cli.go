@@ -86,7 +86,7 @@ func (s *mcpHTTPServer) Close() {
 
 func (a *App) startEmbeddedMCP() {
 	addr := strings.TrimSpace(os.Getenv(mcpAddrEnv))
-	if addr == "" || a.headless {
+	if addr == "" || a.noGUI {
 		return
 	}
 	srv, err := startMCPHTTP(newMCPServer(a, appVersion), addr, os.Getenv(mcpTokenEnv))
@@ -103,7 +103,6 @@ func runMCPCommand(args []string) int {
 	transport := fs.String("transport", "stdio", "stdio or http")
 	addr := fs.String("addr", "127.0.0.1:8765", "listen address for --transport=http")
 	dataDir := fs.String("data-dir", os.Getenv("FLOWPILOT_DATA_DIR"), "data directory (default ~/.flowpilot)")
-	forceHeadless := fs.Bool("force-headless", false, "run every task headless even if headless=false is requested")
 	token := fs.String("token", os.Getenv(mcpTokenEnv), "require this bearer token for --transport=http (or send it with --connect)")
 	tokenFile := fs.String("token-file", "", "read the bearer token from this file")
 	connect := fs.String("connect", "", "bridge stdio to an already running FlowPilot MCP endpoint, e.g. http://127.0.0.1:8765/mcp")
@@ -128,7 +127,7 @@ func runMCPCommand(args []string) int {
 	}
 
 	a := NewApp()
-	a.headless = true
+	a.noGUI = true
 	a.dataDirOverride = *dataDir
 	a.startup(ctx)
 	if a.initErr != nil {
@@ -136,9 +135,6 @@ func runMCPCommand(args []string) int {
 		return 1
 	}
 	defer a.cleanup()
-	if *forceHeadless {
-		a.runner.SetForceHeadless(true)
-	}
 	server := newMCPServer(a, appVersion)
 
 	if *transport == "stdio" {

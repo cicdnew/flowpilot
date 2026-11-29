@@ -72,7 +72,7 @@ func newRealWebRunner(t *testing.T) *Runner {
 	if err != nil {
 		t.Fatalf("NewRunner: %v", err)
 	}
-	runner.SetForceHeadless(!realWebHeaded())
+	runner.SetHeadless(!realWebHeaded())
 	runner.SetAllowEval(true)
 	pool := NewBrowserPool(PoolConfig{Size: 1, MaxTabs: 2, AcquireTimeout: 60 * time.Second}, realWebChromeOpts(t))
 	t.Cleanup(func() { pool.Stop() })

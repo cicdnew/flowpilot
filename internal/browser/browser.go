@@ -138,7 +138,7 @@ type resolvedLoggingPolicy struct {
 type Runner struct {
 	screenshotDir string
 	allowEval     atomic.Bool
-	forceHeadless atomic.Bool
+	headless      atomic.Bool
 	exec          Executor
 	debugCtrl     *debugController
 	plugins       atomic.Pointer[plugin.Registry]
@@ -165,9 +165,14 @@ func NewRunner(screenshotDir string) (*Runner, error) {
 	return r, nil
 }
 
-// SetForceHeadless enforces headless mode on all tasks when enabled.
-func (r *Runner) SetForceHeadless(force bool) {
-	r.forceHeadless.Store(force)
+// SetHeadless configures process-level headless execution (e.g. for server agents).
+func (r *Runner) SetHeadless(headless bool) {
+	r.headless.Store(headless)
+}
+
+// IsHeadless reports whether the runner launches Chrome in headless mode.
+func (r *Runner) IsHeadless() bool {
+	return r.headless.Load()
 }
 
 // SetCaptchaSolver sets the CAPTCHA solver used by solve_captcha steps.
@@ -260,15 +265,8 @@ func (r *Runner) resolveLoggingPolicy(task models.Task) resolvedLoggingPolicy {
 
 // acquireBrowserContext resolves a browser context either from a pool or by
 // creating a new allocator. The caller must call the returned cancel func.
-func (r *Runner) acquireBrowserContext(ctx context.Context, effectiveProxy models.ProxyConfig, headless bool, basePool *BrowserPool, result *models.TaskResult, start time.Time) (context.Context, context.CancelFunc, error) {
-	pool, err := r.getPoolForProxy(ctx, effectiveProxy)
-	if err != nil {
-		result.Duration = time.Since(start)
-		result.Error = fmt.Sprintf("resolve browser pool: %v", err)
-		r.addLog(result, "error", result.Error)
-		return nil, nil, err
-	}
-	if pool != nil {
+func (r *Runner) acquireBrowserContext(ctx context.Context, effectiveProxy models.ProxyConfig, basePool *BrowserPool, result *models.TaskResult, start time.Time) (context.Context, context.CancelFunc, error) {
+	if pool := r.getPoolForProxy(effectiveProxy); pool != nil {
 		browserCtx, poolRelease, err := pool.Acquire(ctx)
 		if err != nil {
 			result.Duration = time.Since(start)
@@ -289,7 +287,7 @@ func (r *Runner) acquireBrowserContext(ctx context.Context, effectiveProxy model
 			poolRelease()
 		}, nil
 	}
-	allocCtx, allocCancel := r.createAllocator(ctx, effectiveProxy, headless)
+	allocCtx, allocCancel := r.createAllocator(ctx, effectiveProxy)
 	browserCtx, browserCancel := chromedp.NewContext(allocCtx)
 	return browserCtx, func() { browserCancel(); allocCancel() }, nil
 }
@@ -363,7 +361,7 @@ func (r *Runner) RunTask(ctx context.Context, task models.Task) (result *models.
 		}
 	}
 
-	browserCtx, browserCancel, err = r.acquireBrowserContext(ctx, effectiveProxy, task.Headless, basePool, result, start)
+	browserCtx, browserCancel, err = r.acquireBrowserContext(ctx, effectiveProxy, basePool, result, start)
 	if err != nil {
 		return result, err
 	}
@@ -402,34 +400,8 @@ func (r *Runner) RunTask(ctx context.Context, task models.Task) (result *models.
 }
 
 // createAllocator builds a chromedp allocator with safe option copying and optional proxy.
-func (r *Runner) createAllocator(ctx context.Context, proxyConfig models.ProxyConfig, headless bool) (context.Context, context.CancelFunc) {
-	opts := make([]chromedp.ExecAllocatorOption, len(chromedp.DefaultExecAllocatorOptions))
-	copy(opts, chromedp.DefaultExecAllocatorOptions[:])
-
-	useHeadless := headless
-	if r.forceHeadless.Load() {
-		useHeadless = true
-	}
-
-	if useHeadless {
-		opts = append(opts, chromedp.Headless)
-	} else {
-		opts = append(opts, chromedp.Flag("headless", false))
-	}
-	opts = append(opts,
-		chromedp.DisableGPU,
-		chromedp.Flag("disable-dev-shm-usage", true),
-		chromedp.Flag("js-flags", "--max-old-space-size=512"),
-		chromedp.Flag("disable-background-networking", true),
-		chromedp.Flag("disable-default-apps", true),
-		chromedp.Flag("disable-extensions", true),
-		chromedp.Flag("disable-sync", true),
-		chromedp.Flag("disable-translate", true),
-		chromedp.Flag("no-first-run", true),
-		chromedp.Flag("disable-background-timer-throttling", true),
-		chromedp.Flag("disable-renderer-backgrounding", true),
-		chromedp.Flag("disable-backgrounding-occluded-windows", true),
-	)
+func (r *Runner) createAllocator(ctx context.Context, proxyConfig models.ProxyConfig) (context.Context, context.CancelFunc) {
+	opts := DefaultAllocatorOptions(r.headless.Load())
 
 	if proxyConfig.Server != "" {
 		proxyAddr := proxyConfig.Server

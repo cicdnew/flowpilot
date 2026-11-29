@@ -29,7 +29,6 @@ type CreateTaskParams struct {
 	Tags          []string
 	Timeout       int
 	LoggingPolicy *models.TaskLoggingPolicy
-	Headless      bool
 }
 
 // validateCreateTaskParams validates all create task parameters (S3776 - reduce complexity)
@@ -62,7 +61,6 @@ func (a *App) CreateTask(p CreateTaskParams) (*models.Task, error) {
 	}
 
 	task := models.Task{
-		Headless:      p.Headless,
 		ID:            uuid.New().String(),
 		Name:          p.Name,
 		URL:           p.URL,
@@ -270,7 +268,6 @@ func (a *App) CreateBatch(inputs []models.BatchTaskInput, autoStart bool) ([]mod
 			Timeout:       input.Timeout,
 			Tags:          input.Tags,
 			LoggingPolicy: input.LoggingPolicy,
-			Headless:      input.Headless,
 			CreatedAt:     time.Now(),
 		}
 		if err := a.db.CreateTask(a.ctx, task); err != nil {

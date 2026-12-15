@@ -17,6 +17,8 @@
   import BatchProgressPanel from './components/BatchProgressPanel.svelte';
   import SchedulePanel from './components/SchedulePanel.svelte';
   import CaptchaSettings from './components/CaptchaSettings.svelte';
+  import RuntimeSettings from './components/RuntimeSettings.svelte';
+  import ManualBrowserSettings from './components/ManualBrowserSettings.svelte';
   import VisualDiffViewer from './components/VisualDiffViewer.svelte';
   import {
     tasks,
@@ -276,7 +278,13 @@
         </div>
       {:else if $activeTab === 'settings'}
         <div class="panel-view">
-          <CaptchaSettings />
+          <div class="settings-scroll">
+            <div class="settings-top-row">
+              <RuntimeSettings />
+              <CaptchaSettings />
+            </div>
+            <ManualBrowserSettings />
+          </div>
         </div>
       {/if}
     </section>
@@ -580,5 +588,22 @@
       width: 100%;
       max-height: 42vh;
     }
+  }
+
+  .settings-scroll {
+    width: 100%;
+    height: 100%;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    padding-bottom: 24px;
+  }
+
+  .settings-top-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 16px;
+    align-items: flex-start;
   }
 </style>

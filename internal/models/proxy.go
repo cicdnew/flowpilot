@@ -39,6 +39,7 @@ type Proxy struct {
 	LocalEndpointOn      bool          `json:"localEndpointOn,omitempty"`
 	LocalAuthEnabled     bool          `json:"localAuthEnabled,omitempty"`
 	ActiveLocalUsers     int           `json:"activeLocalUsers,omitempty"`
+	ActiveReservations   int           `json:"activeReservations,omitempty"`
 }
 
 // ProxyCountryStats summarizes proxy capacity and pressure for one country pool.

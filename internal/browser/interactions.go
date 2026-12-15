@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	stdruntime "runtime"
 	"strings"
 	"time"
 
@@ -23,7 +24,44 @@ import (
 	"github.com/chromedp/chromedp"
 )
 
-const interactionPollInterval = 50 * time.Millisecond
+const (
+	interactionPollInterval = 50 * time.Millisecond
+	browserDialTimeout      = 90 * time.Second
+)
+
+var browserLaunchSem = make(chan struct{}, browserLaunchConcurrency())
+
+func browserLaunchConcurrency() int {
+	n := stdruntime.NumCPU()
+	if n < 2 {
+		return 2
+	}
+	if n > 4 {
+		return 4
+	}
+	return n
+}
+
+// warmBrowserContext paces concurrent Chrome cold starts so launching 10-20 parallel
+// processes does not overwhelm host CPU/RAM before DevTools WebSockets connect.
+func warmBrowserContext(ctx, browserCtx context.Context) error {
+	select {
+	case browserLaunchSem <- struct{}{}:
+		defer func() { <-browserLaunchSem }()
+	case <-ctx.Done():
+		return fmt.Errorf("wait for browser launch slot: %w", context.Cause(ctx))
+	}
+	return chromedp.Run(browserCtx)
+}
+
+// newBrowserContext allocates a new browser context with a 90s WebSocket dial timeout
+// to tolerate CPU contention when bursting 10-20 parallel Chromium launches.
+func newBrowserContext(allocCtx context.Context, opts ...chromedp.ContextOption) (context.Context, context.CancelFunc) {
+	allOpts := make([]chromedp.ContextOption, 0, len(opts)+1)
+	allOpts = append(allOpts, chromedp.WithBrowserOption(chromedp.WithDialTimeout(browserDialTimeout)))
+	allOpts = append(allOpts, opts...)
+	return chromedp.NewContext(allocCtx, allOpts...)
+}
 
 // automationFlags are Chrome switches every automation browser gets.
 // Back/forward cache restores leave chromedp's DOM tracking pointing at the
@@ -31,6 +69,7 @@ const interactionPollInterval = 50 * time.Millisecond
 // (Playwright disables the cache for the same reason).
 var automationFlags = []chromedp.ExecAllocatorOption{
 	chromedp.Flag("disable-back-forward-cache", true),
+	chromedp.WSURLReadTimeout(90 * time.Second),
 }
 
 // withAutomationFlags returns a copy of opts with automationFlags appended;

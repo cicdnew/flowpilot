@@ -1,8 +1,9 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { proxies } from '../lib/store';
-  import { AddProxy, ListProxies, DeleteProxy, ListProxyCountryStats, CreateProxyRoutingPreset, ListProxyRoutingPresets, DeleteProxyRoutingPreset, GetLocalProxyGatewayStats } from '../../wailsjs/go/main/App';
-  import type { ProxyCountryStats, ProxyRoutingPreset, ProxyRoutingFallback, LocalProxyGatewayStats } from '../lib/types';
+  import { AddProxy, AddProxyWithRateLimit, BulkAddProxies, CheckProxiesHealth, ListProxies, DeleteProxy, ListProxyCountryStats, CreateProxyRoutingPreset, ListProxyRoutingPresets, DeleteProxyRoutingPreset, GetLocalProxyGatewayStats } from '../../wailsjs/go/main/App';
+  import { main } from '../../wailsjs/go/models';
+  import type { BulkProxyInput, ProxyCountryStats, ProxyRoutingPreset, ProxyRoutingFallback, LocalProxyGatewayStats } from '../lib/types';
 
   let server = '';
   let protocol = 'http';
@@ -10,6 +11,10 @@
   let password = '';
   let geo = '';
   let maxRequestsPerMinute = 0;
+  let bulkLines = '';
+  let bulkImporting = false;
+  let checkingHealth = false;
+  let healthMessage = '';
   let errorMessage = '';
   let adding = false;
   let countryStats: ProxyCountryStats[] = [];
@@ -82,9 +87,8 @@
     adding = true;
     try {
       errorMessage = '';
-      const app = (window as Window & { go?: { main?: { App?: { AddProxyWithRateLimit?: (...args: any[]) => Promise<any> } } } }).go?.main?.App;
-      if (app?.AddProxyWithRateLimit) {
-        await app.AddProxyWithRateLimit(server, protocol, username, password, geo.trim().toUpperCase(), Math.max(0, maxRequestsPerMinute || 0));
+      if (maxRequestsPerMinute > 0) {
+        await AddProxyWithRateLimit(server, protocol, username, password, geo.trim().toUpperCase(), maxRequestsPerMinute);
       } else {
         await AddProxy(server, protocol, username, password, geo.trim().toUpperCase());
       }
@@ -98,6 +102,62 @@
       errorMessage = err?.message || String(err);
     } finally {
       adding = false;
+    }
+  }
+
+  function parseBulkLine(line: string): BulkProxyInput {
+    const trimmed = line.trim();
+    if (trimmed.includes('://')) {
+      const [mainPart, geoPart] = trimmed.split('|');
+      const parsed = new URL(mainPart.trim());
+      return {
+        server: parsed.host,
+        protocol: parsed.protocol.replace(':', '') || 'http',
+        username: decodeURIComponent(parsed.username || ''),
+        password: decodeURIComponent(parsed.password || ''),
+        geo: (geoPart || '').trim().toUpperCase(),
+      };
+    }
+    const parts = trimmed.split(',').map((p) => p.trim());
+    return {
+      server: parts[0] || '',
+      protocol: parts[1] || 'http',
+      username: parts[2] || '',
+      password: parts[3] || '',
+      geo: (parts[4] || '').toUpperCase(),
+      maxRequestsPerMinute: parts[5] ? Number(parts[5]) || 0 : 0,
+    };
+  }
+
+  async function importBulkProxies() {
+    const lines = bulkLines.split('\n').map((l) => l.trim()).filter(Boolean);
+    if (lines.length === 0) return;
+    bulkImporting = true;
+    try {
+      errorMessage = '';
+      const payload = lines.map((l) => main.BulkProxyInput.createFrom(parseBulkLine(l)));
+      const created = await BulkAddProxies(payload);
+      healthMessage = `Added ${created.length} proxies to pool`;
+      bulkLines = '';
+      await refresh();
+    } catch (err: any) {
+      errorMessage = err?.message || String(err);
+    } finally {
+      bulkImporting = false;
+    }
+  }
+
+  async function checkAllHealth() {
+    checkingHealth = true;
+    try {
+      errorMessage = '';
+      const summary = await CheckProxiesHealth();
+      healthMessage = `Health check complete: ${summary.healthy}/${summary.total} healthy (${summary.unhealthy} unhealthy)`;
+      await refresh();
+    } catch (err: any) {
+      errorMessage = err?.message || String(err);
+    } finally {
+      checkingHealth = false;
     }
   }
 
@@ -177,6 +237,18 @@
     </div>
   {/if}
 
+  <div class="country-summary" style="display:flex;justify-content:space-between;align-items:center;gap:12px;">
+    <div>
+      <strong>Health &amp; Capacity</strong>
+      {#if healthMessage}
+        <div class="summary-hint">{healthMessage}</div>
+      {/if}
+    </div>
+    <button class="btn-secondary btn-sm" on:click={checkAllHealth} disabled={checkingHealth}>
+      {checkingHealth ? 'Checking...' : 'Check Health Now'}
+    </button>
+  </div>
+
   <div class="add-proxy">
     <div class="form-row">
       <input bind:value={server} placeholder="host:port" />
@@ -193,6 +265,14 @@
       <input type="number" min="0" bind:value={maxRequestsPerMinute} placeholder="Req/min" style="width: 100px" />
       <button class="btn-primary btn-sm" on:click={addProxy} disabled={!server || adding}>{adding ? "..." : "Add"}</button>
     </div>
+    <div style="margin-top:10px;">
+      <textarea bind:value={bulkLines} rows="3" placeholder="Bulk import (one per line):&#10;host:port,http,user,pass,US&#10;socks5://user:pass@1.2.3.4:1080|US" style="width:100%"></textarea>
+      <div style="display:flex;justify-content:flex-end;margin-top:6px;">
+        <button class="btn-secondary btn-sm" on:click={importBulkProxies} disabled={!bulkLines.trim() || bulkImporting}>
+          {bulkImporting ? 'Importing...' : 'Bulk Import Proxies'}
+        </button>
+      </div>
+    </div>
     {#if errorMessage}
       <div class="error-text">{errorMessage}</div>
     {/if}
@@ -206,6 +286,7 @@
           <span class="proxy-meta">
             <span style="color: {statusColor(proxy.status)}">{proxy.status}</span>
             {#if proxy.geo}| {proxy.geo}{/if}
+            {#if proxy.activeReservations}| leased {proxy.activeReservations}x{/if}
             | {proxy.latency}ms
             | {(proxy.successRate * 100).toFixed(0)}% success
             | used {proxy.totalUsed}x

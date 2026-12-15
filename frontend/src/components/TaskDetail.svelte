@@ -17,6 +17,7 @@
   let editProxyPassword = '';
   let editProxyGeo = '';
   let editUseRandomCountryProxy = false;
+  let editProxyUnique = false;
   let editProxyFallback: ProxyRoutingFallback = 'strict';
   let routingPresets: ProxyRoutingPreset[] = [];
   let selectedPresetId = '';
@@ -61,6 +62,7 @@
     editProxyUsername = $selectedTask.proxy?.username || '';
     editProxyPassword = $selectedTask.proxy?.password || '';
     editProxyGeo = $selectedTask.proxy?.geo || '';
+    editProxyUnique = !!$selectedTask.proxy?.unique;
     editUseRandomCountryProxy = !($selectedTask.proxy?.server) && !!(($selectedTask.proxy?.geo || '').trim() || ($selectedTask.proxy?.fallback || '').trim());
     editProxyFallback = ($selectedTask.proxy?.fallback as ProxyRoutingFallback) || 'strict';
     editTags = ($selectedTask.tags ?? []).join(', ');
@@ -96,7 +98,7 @@
     }
     const trimmedProxyServer = editProxyServer.trim();
     const normalizedProxyGeo = editProxyGeo.trim().toUpperCase();
-    const proxyConfig: ProxyConfig = editUseRandomCountryProxy
+    const proxyConfig: ProxyConfig = (editUseRandomCountryProxy || editProxyUnique)
       ? {
           server: '',
           protocol: '',
@@ -104,6 +106,7 @@
           password: '',
           geo: normalizedProxyGeo,
           fallback: editProxyFallback,
+          unique: editProxyUnique,
         }
       : trimmedProxyServer
         ? {
@@ -244,6 +247,7 @@
           </div>
         {/if}
         <label class="checkbox"><input type="checkbox" bind:checked={editUseRandomCountryProxy} /> Random healthy proxy by country</label>
+        <label class="checkbox"><input type="checkbox" bind:checked={editProxyUnique} /> Require unique proxy lease</label>
         <div style="font-size:11px;color:var(--text-muted);margin-bottom:8px;">If enabled, FlowPilot will ignore the server credentials and randomly choose a healthy proxy from the selected country.</div>
         <div class="form-group">
           <label for="edit-proxy-fallback">Fallback</label>
@@ -356,18 +360,54 @@
       </div>
     {/if}
 
-    {#if $selectedTask.proxy?.server}
+    {#if $selectedTask.proxy?.server || $selectedTask.proxy?.geo || $selectedTask.proxy?.unique || $selectedTask.assignedProxy || $selectedTask.browserPid || $selectedTask.isolatedBrowser || $selectedTask.browserProfileId || $selectedTask.skipHistorySeed}
       <div class="detail-section">
-        <h4>Proxy</h4>
+        <h4>Browser &amp; Proxy Routing</h4>
         <div class="detail-grid">
-          <div class="detail-item">
-            <span class="label">Server</span>
-            <span class="value font-mono">{$selectedTask.proxy.server}</span>
-          </div>
-          {#if $selectedTask.proxy.geo}
+          {#if $selectedTask.proxy?.server}
+            <div class="detail-item">
+              <span class="label">Configured Server</span>
+              <span class="value font-mono">{$selectedTask.proxy.server}</span>
+            </div>
+          {/if}
+          {#if $selectedTask.assignedProxy || $selectedTask.result?.assignedProxy}
+            <div class="detail-item">
+              <span class="label">Assigned Proxy</span>
+              <span class="value font-mono">{$selectedTask.assignedProxy || $selectedTask.result?.assignedProxy}</span>
+            </div>
+          {/if}
+          {#if $selectedTask.proxy?.geo || $selectedTask.assignedProxyGeo}
             <div class="detail-item">
               <span class="label">Geo</span>
-              <span class="value">{$selectedTask.proxy.geo}</span>
+              <span class="value">{$selectedTask.assignedProxyGeo || $selectedTask.proxy?.geo}</span>
+            </div>
+          {/if}
+          {#if $selectedTask.proxy?.unique}
+            <div class="detail-item">
+              <span class="label">Proxy Lease</span>
+              <span class="value">Unique per process</span>
+            </div>
+          {/if}
+          {#if $selectedTask.isolatedBrowser}
+            <div class="detail-item">
+              <span class="label">Isolation</span>
+              <span class="value">Isolated Chrome process</span>
+            </div>
+          {/if}
+          {#if $selectedTask.isolatedBrowser || $selectedTask.browserProfileId || $selectedTask.skipHistorySeed}
+            <div class="detail-item">
+              <span class="label">History Seeding</span>
+              <span class="value">
+                {$selectedTask.skipHistorySeed
+                  ? 'Skipped (clean browser)'
+                  : ($selectedTask.browserProfileId ? `Profile: ${$selectedTask.browserProfileId}` : 'Default active profile')}
+              </span>
+            </div>
+          {/if}
+          {#if $selectedTask.browserPid || $selectedTask.result?.browserPid}
+            <div class="detail-item">
+              <span class="label">Chrome PID</span>
+              <span class="value font-mono">{$selectedTask.browserPid || $selectedTask.result?.browserPid}</span>
             </div>
           {/if}
         </div>

@@ -39,6 +39,7 @@ type BrowserPool struct {
 	rootCancel     context.CancelFunc
 	stopped        bool
 	creating       int
+	lastActivity   time.Time
 	stopCh         chan struct{}
 	notifyCh       chan struct{}
 	wg             sync.WaitGroup
@@ -83,6 +84,7 @@ func NewBrowserPool(cfg PoolConfig, opts []chromedp.ExecAllocatorOption) *Browse
 		opts:           optsCopy,
 		rootCtx:        rootCtx,
 		rootCancel:     rootCancel,
+		lastActivity:   time.Now(),
 		stopCh:         make(chan struct{}),
 		notifyCh:       make(chan struct{}, 1),
 	}
@@ -194,8 +196,24 @@ func (p *BrowserPool) acquireReusableBrowserLocked() *pooledBrowser {
 	if chosen != nil {
 		chosen.inUse++
 		chosen.lastUsed = time.Now()
+		p.lastActivity = chosen.lastUsed
 	}
 	return chosen
+}
+
+func (p *BrowserPool) IdleEmptyDuration() time.Duration {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(p.browsers) > 0 || p.creating > 0 {
+		return 0
+	}
+	return time.Since(p.lastActivity)
+}
+
+func (p *BrowserPool) TouchActivity() {
+	p.mu.Lock()
+	p.lastActivity = time.Now()
+	p.mu.Unlock()
 }
 
 func (b *pooledBrowser) isDead() bool {
@@ -245,7 +263,9 @@ func (p *BrowserPool) newTabContext(b *pooledBrowser, _ context.Context) (contex
 		if b.inUse > 0 {
 			b.inUse--
 		}
-		b.lastUsed = time.Now()
+		now := time.Now()
+		b.lastUsed = now
+		p.lastActivity = now
 		p.signalAvailabilityLocked()
 		p.mu.Unlock()
 	}
@@ -264,9 +284,9 @@ func (p *BrowserPool) createBrowser(ctx context.Context) (*pooledBrowser, error)
 	// while the pool entry is alive — cancelling it would kill the browser.
 	// It is cancelled via allocCancel (which cancels the whole allocator tree)
 	// when the pooled browser is evicted or the pool is stopped.
-	browserCtx, _ := chromedp.NewContext(allocCtx)
+	browserCtx, _ := newBrowserContext(allocCtx)
 	stopWatchingCaller := context.AfterFunc(ctx, lifeCancel)
-	runErr := chromedp.Run(browserCtx)
+	runErr := warmBrowserContext(ctx, browserCtx)
 	if !stopWatchingCaller() {
 		allocCancel()
 		return nil, fmt.Errorf("warm up pooled browser: %w", context.Cause(ctx))
@@ -276,11 +296,12 @@ func (p *BrowserPool) createBrowser(ctx context.Context) (*pooledBrowser, error)
 		return nil, fmt.Errorf("warm up pooled browser: %w", runErr)
 	}
 
+	now := time.Now()
 	return &pooledBrowser{
 		allocCtx:    allocCtx,
 		allocCancel: allocCancel,
 		browserCtx:  browserCtx,
-		lastUsed:    time.Now(),
+		lastUsed:    now,
 		maxTabs:     p.maxTabs,
 	}, nil
 }

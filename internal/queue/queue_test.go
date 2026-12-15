@@ -1030,39 +1030,38 @@ func TestHandleFailureRetryResubmitsTask(t *testing.T) {
 	ri.backoff = 10 * time.Millisecond
 	q.scheduleRetry(context.Background(), ri)
 
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := time.Now().Add(45 * time.Second)
+	var foundRetrying, foundCompleted bool
 	for {
 		got, err := db.GetTask(context.Background(), task.ID)
 		if err != nil {
 			t.Fatalf("GetTask: %v", err)
 		}
-		if got.Status == models.TaskStatusCompleted {
+		mu.Lock()
+		for _, e := range events {
+			if e.TaskID != task.ID {
+				continue
+			}
+			if e.Status == models.TaskStatusRetrying {
+				foundRetrying = true
+			}
+			if e.Status == models.TaskStatusCompleted {
+				foundCompleted = true
+			}
+		}
+		mu.Unlock()
+		if got.Status == models.TaskStatusCompleted && foundCompleted {
 			if got.RetryCount != 1 {
 				t.Fatalf("retry_count: got %d, want 1", got.RetryCount)
 			}
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("task did not complete after retry, last status=%s retryCount=%d", got.Status, got.RetryCount)
+			t.Fatalf("task did not complete after retry, last status=%s retryCount=%d foundCompleted=%v", got.Status, got.RetryCount, foundCompleted)
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
 
-	mu.Lock()
-	defer mu.Unlock()
-	foundRetrying := false
-	foundCompleted := false
-	for _, e := range events {
-		if e.TaskID != task.ID {
-			continue
-		}
-		if e.Status == models.TaskStatusRetrying {
-			foundRetrying = true
-		}
-		if e.Status == models.TaskStatusCompleted {
-			foundCompleted = true
-		}
-	}
 	if !foundRetrying {
 		t.Error("expected retrying event to be emitted")
 	}

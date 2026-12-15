@@ -14,13 +14,13 @@ const (
 
 // RepeatConfig defines how to repeat a task with parameter substitution.
 type RepeatConfig struct {
-	Mode      RepeatMode `json:"mode"`      // Repeat mode
-	VarName   string     `json:"varName"`   // Variable name for substitution (e.g., "counter", "value")
-	StartVal  int        `json:"startVal"`  // Start value for counter/range mode
-	EndVal    int        `json:"endVal"`    // End value for counter/range mode (inclusive)
-	Step      int        `json:"step"`      // Step increment (default 1)
-	Values    []string   `json:"values"`    // Custom values for list mode
-	BatchSize int        `json:"batchSize"` // Optional: split into batches of this size
+	Mode      RepeatMode `json:"mode"`                // Repeat mode
+	VarName   string     `json:"varName,omitempty"`   // Variable name for substitution (e.g., "counter", "value")
+	StartVal  int        `json:"startVal,omitempty"`  // Start value for counter/range mode
+	EndVal    int        `json:"endVal,omitempty"`    // End value for counter/range mode (inclusive)
+	Step      int        `json:"step,omitempty"`      // Step increment (default 1)
+	Values    []string   `json:"values,omitempty"`    // Custom values for list mode
+	BatchSize int        `json:"batchSize,omitempty"` // Optional: split into batches of this size
 }
 
 // Validate checks if the repeat configuration is valid.
@@ -94,14 +94,18 @@ func (r *RepeatConfig) Count() int {
 
 // RepeatTaskInput defines input for creating repeated task instances.
 type RepeatTaskInput struct {
-	Name          string             `json:"name"`
-	URL           string             `json:"url"`
-	Steps         []TaskStep         `json:"steps"`
-	Repeat        RepeatConfig       `json:"repeat"`
-	ProxyConfig   ProxyConfig        `json:"proxy"`
-	Priority      int                `json:"priority"`
-	AutoStart     bool               `json:"autoStart"`
-	Tags          []string           `json:"tags,omitempty"`
-	Timeout       int                `json:"timeout,omitempty"`
-	LoggingPolicy *TaskLoggingPolicy `json:"loggingPolicy,omitempty"`
+	Name               string             `json:"name"`
+	URL                string             `json:"url"`
+	Steps              []TaskStep         `json:"steps"`
+	Repeat             RepeatConfig       `json:"repeat"`
+	ProxyConfig        ProxyConfig        `json:"proxy"`
+	UniqueProxyPerTask bool               `json:"uniqueProxyPerTask,omitempty"`
+	IsolatedProcess    bool               `json:"isolatedProcess,omitempty"`
+	BrowserProfileID   string             `json:"browserProfileId,omitempty"`
+	SkipHistorySeed    bool               `json:"skipHistorySeed,omitempty"`
+	Priority           int                `json:"priority"`
+	AutoStart          bool               `json:"autoStart"`
+	Tags               []string           `json:"tags,omitempty"`
+	Timeout            int                `json:"timeout,omitempty"`
+	LoggingPolicy      *TaskLoggingPolicy `json:"loggingPolicy,omitempty"`
 }

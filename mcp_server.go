@@ -108,21 +108,57 @@ func (a *App) waitForTask(ctx context.Context, id string, timeoutSec int) (*mode
 	}
 }
 
+func (a *App) waitForBatch(ctx context.Context, batchID string, timeoutSec int) (models.BatchProgress, []models.Task, bool, error) {
+	if timeoutSec <= 0 {
+		timeoutSec = defaultWaitTimeoutSec
+	}
+	timeoutSec = min(timeoutSec, maxWaitTimeoutSec)
+	deadline := time.NewTimer(time.Duration(timeoutSec) * time.Second)
+	defer deadline.Stop()
+	ticker := time.NewTicker(waitPollInterval)
+	defer ticker.Stop()
+
+	for {
+		progress, err := a.GetBatchProgress(batchID)
+		if err != nil {
+			return progress, nil, false, err
+		}
+		done := progress.Completed + progress.Failed + progress.Cancelled
+		if progress.Total > 0 && done >= progress.Total {
+			tasks, listErr := a.ListTasksByBatch(batchID)
+			return progress, tasks, true, listErr
+		}
+		select {
+		case <-ctx.Done():
+			tasks, _ := a.ListTasksByBatch(batchID)
+			return progress, tasks, false, ctx.Err()
+		case <-deadline.C:
+			tasks, listErr := a.ListTasksByBatch(batchID)
+			return progress, tasks, false, listErr
+		case <-ticker.C:
+		}
+	}
+}
+
 type mcpTaskInput struct {
-	Name          string                    `json:"name" jsonschema:"human readable task name"`
-	URL           string                    `json:"url" jsonschema:"start URL (http or https)"`
-	Steps         []models.TaskStep         `json:"steps" jsonschema:"ordered browser steps; call list_step_actions for valid action names"`
-	Priority      int                       `json:"priority,omitempty" jsonschema:"1 low, 5 normal (default), 10 high"`
-	Tags          []string                  `json:"tags,omitempty" jsonschema:"labels used for filtering"`
-	Timeout       int                       `json:"timeout,omitempty" jsonschema:"task timeout in seconds (0 uses the default)"`
-	Proxy         *models.ProxyConfig       `json:"proxy,omitempty" jsonschema:"optional proxy configuration"`
-	LoggingPolicy *models.TaskLoggingPolicy `json:"loggingPolicy,omitempty" jsonschema:"optional per-task logging policy"`
+	Name            string                    `json:"name" jsonschema:"human readable task name"`
+	URL             string                    `json:"url" jsonschema:"start URL (http or https)"`
+	Steps           []models.TaskStep         `json:"steps" jsonschema:"ordered browser steps; call list_step_actions for valid action names"`
+	Priority        int                       `json:"priority,omitempty" jsonschema:"1 low, 5 normal (default), 10 high"`
+	Tags            []string                  `json:"tags,omitempty" jsonschema:"labels used for filtering"`
+	Timeout         int                       `json:"timeout,omitempty" jsonschema:"task timeout in seconds (0 uses the default)"`
+	Proxy           *models.ProxyConfig       `json:"proxy,omitempty" jsonschema:"optional proxy configuration"`
+	LoggingPolicy    *models.TaskLoggingPolicy `json:"loggingPolicy,omitempty" jsonschema:"optional per-task logging policy"`
+	IsolatedBrowser  bool                      `json:"isolatedBrowser,omitempty" jsonschema:"launch an isolated Chromium OS process for this task"`
+	BrowserProfileID string                    `json:"browserProfileId,omitempty" jsonschema:"override browser profile id used to seed history/state"`
+	SkipHistorySeed  bool                      `json:"skipHistorySeed,omitempty" jsonschema:"skip default history/profile seeding for a clean fresh Chrome process"`
 }
 
 func (in mcpTaskInput) params(autoStart bool) CreateTaskParams {
 	p := CreateTaskParams{
 		Name: in.Name, URL: in.URL, Steps: in.Steps, Priority: in.Priority, Tags: in.Tags,
 		Timeout: in.Timeout, LoggingPolicy: in.LoggingPolicy, AutoStart: autoStart,
+		IsolatedBrowser: in.IsolatedBrowser, BrowserProfileID: in.BrowserProfileID, SkipHistorySeed: in.SkipHistorySeed,
 	}
 	if p.Priority == 0 {
 		p.Priority = int(models.PriorityNormal)

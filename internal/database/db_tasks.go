@@ -30,8 +30,10 @@ const (
 	errEncryptProxyUsername = "encrypt proxy username: %w"
 	errEncryptProxyPassword = "encrypt proxy password: %w"
 	taskFullColumns         = `id, name, url, steps, batch_id, flow_id, proxy_server, proxy_username, proxy_password, proxy_geo, proxy_protocol,
+		proxy_fallback, proxy_unique, isolated_browser, browser_profile_id, skip_history_seed, assigned_proxy, assigned_proxy_geo, browser_pid,
 		priority, status, retry_count, max_retries, timeout_seconds, error, result, tags, logging_policy, created_at, started_at, completed_at, webhook_url, webhook_events`
 	taskSummaryColumns      = `id, name, url, batch_id, flow_id, proxy_server, proxy_geo, proxy_protocol,
+		proxy_fallback, proxy_unique, isolated_browser, browser_profile_id, skip_history_seed, assigned_proxy, assigned_proxy_geo, browser_pid,
 		priority, status, retry_count, max_retries, timeout_seconds, error, tags, logging_policy, created_at, started_at, completed_at`
 )
 
@@ -113,10 +115,12 @@ func (db *DB) scanTask(row scanner) (*models.Task, error) {
 	var t models.Task
 	var stepsJSON, resultJSON, tagsJSON, loggingPolicyJSON, webhookEventsJSON string
 	var startedAt, completedAt sql.NullTime
+	var proxyUniqueInt, isolatedInt, skipSeedInt int
 
 	err := row.Scan(
 		&t.ID, &t.Name, &t.URL, &stepsJSON, &t.BatchID, &t.FlowID,
 		&t.Proxy.Server, &t.Proxy.Username, &t.Proxy.Password, &t.Proxy.Geo, &t.Proxy.Protocol,
+		&t.Proxy.Fallback, &proxyUniqueInt, &isolatedInt, &t.BrowserProfileID, &skipSeedInt, &t.AssignedProxy, &t.AssignedProxyGeo, &t.BrowserPID,
 		&t.Priority, &t.Status, &t.RetryCount, &t.MaxRetries, &t.Timeout, &t.Error,
 		&resultJSON, &tagsJSON, &loggingPolicyJSON, &t.CreatedAt, &startedAt, &completedAt,
 		&t.WebhookURL, &webhookEventsJSON,
@@ -124,6 +128,10 @@ func (db *DB) scanTask(row scanner) (*models.Task, error) {
 	if err != nil {
 		return nil, err
 	}
+
+	t.Proxy.Unique = proxyUniqueInt != 0
+	t.IsolatedBrowser = isolatedInt != 0
+	t.SkipHistorySeed = skipSeedInt != 0
 
 	if startedAt.Valid {
 		t.StartedAt = &startedAt.Time
@@ -151,16 +159,22 @@ func (db *DB) scanTaskSummary(row scanner) (*models.Task, error) {
 	var t models.Task
 	var tagsJSON, loggingPolicyJSON string
 	var startedAt, completedAt sql.NullTime
+	var proxyUniqueInt, isolatedInt, skipSeedInt int
 
 	err := row.Scan(
 		&t.ID, &t.Name, &t.URL, &t.BatchID, &t.FlowID,
 		&t.Proxy.Server, &t.Proxy.Geo, &t.Proxy.Protocol,
+		&t.Proxy.Fallback, &proxyUniqueInt, &isolatedInt, &t.BrowserProfileID, &skipSeedInt, &t.AssignedProxy, &t.AssignedProxyGeo, &t.BrowserPID,
 		&t.Priority, &t.Status, &t.RetryCount, &t.MaxRetries, &t.Timeout, &t.Error,
 		&tagsJSON, &loggingPolicyJSON, &t.CreatedAt, &startedAt, &completedAt,
 	)
 	if err != nil {
 		return nil, err
 	}
+
+	t.Proxy.Unique = proxyUniqueInt != 0
+	t.IsolatedBrowser = isolatedInt != 0
+	t.SkipHistorySeed = skipSeedInt != 0
 
 	if startedAt.Valid {
 		t.StartedAt = &startedAt.Time
@@ -189,7 +203,11 @@ func (db *DB) scanTaskSummaryRow(rows *sql.Rows) (*models.Task, error) {
 	return db.scanTaskSummary(rows)
 }
 
-func (db *DB) CreateTask(ctx context.Context, task models.Task) error {
+type taskExecutor interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
+
+func insertTaskWithExec(ctx context.Context, exec taskExecutor, task models.Task) error {
 	stepsJSON, err := json.Marshal(task.Steps)
 	if err != nil {
 		return fmt.Errorf(errMarshalSteps, err)
@@ -202,7 +220,10 @@ func (db *DB) CreateTask(ctx context.Context, task models.Task) error {
 	if err != nil {
 		return fmt.Errorf(errMarshalLoggingPolicy, err)
 	}
-
+	webhookEventsJSON, err := json.Marshal(task.WebhookEvents)
+	if err != nil {
+		return fmt.Errorf(errMarshalWebhookEvents, err)
+	}
 	encUsername, err := crypto.Encrypt(task.Proxy.Username)
 	if err != nil {
 		return fmt.Errorf(errEncryptProxyUsername, err)
@@ -212,16 +233,14 @@ func (db *DB) CreateTask(ctx context.Context, task models.Task) error {
 		return fmt.Errorf(errEncryptProxyPassword, err)
 	}
 
-	webhookEventsJSON, err := json.Marshal(task.WebhookEvents)
-	if err != nil {
-		return fmt.Errorf(errMarshalWebhookEvents, err)
-	}
-
-	_, err = db.conn.ExecContext(ctx, `
-		INSERT INTO tasks (id, name, url, steps, batch_id, flow_id, proxy_server, proxy_username, proxy_password, proxy_geo, proxy_protocol, priority, status, max_retries, timeout_seconds, tags, logging_policy, webhook_url, webhook_events, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	_, err = exec.ExecContext(ctx, `
+		INSERT INTO tasks (id, name, url, steps, batch_id, flow_id, proxy_server, proxy_username, proxy_password, proxy_geo, proxy_protocol, proxy_fallback, proxy_unique, isolated_browser, browser_profile_id, skip_history_seed, assigned_proxy, assigned_proxy_geo, browser_pid, priority, status, max_retries, timeout_seconds, tags, logging_policy, webhook_url, webhook_events, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		task.ID, task.Name, task.URL, string(stepsJSON), task.BatchID, task.FlowID,
 		task.Proxy.Server, encUsername, encPassword, task.Proxy.Geo, task.Proxy.Protocol,
+		task.Proxy.Fallback, boolToInt(task.Proxy.Unique), boolToInt(task.IsolatedBrowser),
+		task.BrowserProfileID, boolToInt(task.SkipHistorySeed),
+		task.AssignedProxy, task.AssignedProxyGeo, task.BrowserPID,
 		task.Priority, task.Status, task.MaxRetries, task.Timeout, string(tagsJSON), string(loggingPolicyJSON),
 		task.WebhookURL, string(webhookEventsJSON), task.CreatedAt,
 	)
@@ -231,43 +250,26 @@ func (db *DB) CreateTask(ctx context.Context, task models.Task) error {
 	return nil
 }
 
+func (db *DB) CreateTask(ctx context.Context, task models.Task) error {
+	return insertTaskWithExec(ctx, db.conn, task)
+}
+
 func (db *DB) CreateTaskTx(ctx context.Context, tx *sql.Tx, task models.Task) error {
-	stepsJSON, err := json.Marshal(task.Steps)
-	if err != nil {
-		return fmt.Errorf(errMarshalSteps, err)
-	}
-	tagsJSON, err := json.Marshal(task.Tags)
-	if err != nil {
-		return fmt.Errorf(errMarshalTags, err)
-	}
-	loggingPolicyJSON, err := json.Marshal(task.LoggingPolicy)
-	if err != nil {
-		return fmt.Errorf(errMarshalLoggingPolicy, err)
-	}
-	webhookEventsJSON, err := json.Marshal(task.WebhookEvents)
-	if err != nil {
-		return fmt.Errorf(errMarshalWebhookEvents, err)
-	}
+	return insertTaskWithExec(ctx, tx, task)
+}
 
-	encUsername, err := crypto.Encrypt(task.Proxy.Username)
+func (db *DB) UpdateTaskExecutionMeta(ctx context.Context, id, assignedProxy, assignedProxyGeo string, browserPID int) error {
+	res, err := db.conn.ExecContext(ctx, `UPDATE tasks SET assigned_proxy = ?, assigned_proxy_geo = ?, browser_pid = ? WHERE id = ?`,
+		assignedProxy, assignedProxyGeo, browserPID, id)
 	if err != nil {
-		return fmt.Errorf(errEncryptProxyUsername, err)
+		return fmt.Errorf("update task %s execution metadata: %w", id, err)
 	}
-	encPassword, err := crypto.Encrypt(task.Proxy.Password)
+	n, err := res.RowsAffected()
 	if err != nil {
-		return fmt.Errorf(errEncryptProxyPassword, err)
+		return fmt.Errorf(errCheckUpdateTask, id, err)
 	}
-
-	_, err = tx.ExecContext(ctx, `
-		INSERT INTO tasks (id, name, url, steps, batch_id, flow_id, proxy_server, proxy_username, proxy_password, proxy_geo, proxy_protocol, priority, status, max_retries, timeout_seconds, tags, logging_policy, webhook_url, webhook_events, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		task.ID, task.Name, task.URL, string(stepsJSON), task.BatchID, task.FlowID,
-		task.Proxy.Server, encUsername, encPassword, task.Proxy.Geo, task.Proxy.Protocol,
-		task.Priority, task.Status, task.MaxRetries, task.Timeout, string(tagsJSON), string(loggingPolicyJSON),
-		task.WebhookURL, string(webhookEventsJSON), task.CreatedAt,
-	)
-	if err != nil {
-		return fmt.Errorf("insert task %s: %w", task.ID, err)
+	if n == 0 {
+		return fmt.Errorf(errTaskNotFound, id)
 	}
 	return nil
 }
@@ -451,8 +453,8 @@ func (db *DB) UpdateTask(ctx context.Context, id string, p TaskUpdateParams) err
 		return fmt.Errorf(errEncryptProxyPassword, err)
 	}
 
-	res, err := db.conn.ExecContext(ctx, `UPDATE tasks SET name = ?, url = ?, steps = ?, proxy_server = ?, proxy_username = ?, proxy_password = ?, proxy_geo = ?, proxy_protocol = ?, priority = ?, tags = ?, timeout_seconds = ?, logging_policy = ? WHERE id = ? AND status IN (?, ?)`,
-		p.Name, p.URL, string(stepsJSON), p.ProxyConfig.Server, encUsername, encPassword, p.ProxyConfig.Geo, p.ProxyConfig.Protocol, p.Priority, string(tagsJSON), p.Timeout, string(loggingPolicyJSON), id,
+	res, err := db.conn.ExecContext(ctx, `UPDATE tasks SET name = ?, url = ?, steps = ?, proxy_server = ?, proxy_username = ?, proxy_password = ?, proxy_geo = ?, proxy_protocol = ?, proxy_fallback = ?, proxy_unique = ?, priority = ?, tags = ?, timeout_seconds = ?, logging_policy = ? WHERE id = ? AND status IN (?, ?)`,
+		p.Name, p.URL, string(stepsJSON), p.ProxyConfig.Server, encUsername, encPassword, p.ProxyConfig.Geo, p.ProxyConfig.Protocol, p.ProxyConfig.Fallback, boolToInt(p.ProxyConfig.Unique), p.Priority, string(tagsJSON), p.Timeout, string(loggingPolicyJSON), id,
 		models.TaskStatusPending, models.TaskStatusFailed)
 	if err != nil {
 		return fmt.Errorf("update task %s: %w", id, err)

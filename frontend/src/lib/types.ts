@@ -85,6 +85,7 @@ export interface ProxyConfig {
   password?: string;
   geo?: string;
   fallback?: ProxyRoutingFallback;
+  unique?: boolean;
 }
 
 export interface LogEntry {
@@ -119,6 +120,9 @@ export interface TaskResult {
   networkLogs?: NetworkLog[];
   duration: number;
   error?: string;
+  assignedProxy?: string;
+  assignedProxyGeo?: string;
+  browserPid?: number;
 }
 
 export interface TaskLoggingPolicy {
@@ -148,6 +152,12 @@ export interface Task {
   batchId?: string;
   flowId?: string;
   loggingPolicy?: TaskLoggingPolicy;
+  isolatedBrowser?: boolean;
+  browserProfileId?: string;
+  skipHistorySeed?: boolean;
+  assignedProxy?: string;
+  assignedProxyGeo?: string;
+  browserPid?: number;
 }
 
 export interface Proxy {
@@ -168,6 +178,31 @@ export interface Proxy {
   localEndpointOn?: boolean;
   localAuthEnabled?: boolean;
   activeLocalUsers?: number;
+  activeReservations?: number;
+}
+
+export interface RuntimeConfig {
+  queueConcurrency: number;
+  proxyConcurrency: number;
+  browserPoolSize: number;
+  browserMaxTabs: number;
+  processPerTask: boolean;
+  uniqueProxyPerProcess: boolean;
+}
+
+export interface BulkProxyInput {
+  server: string;
+  protocol?: string;
+  username?: string;
+  password?: string;
+  geo?: string;
+  maxRequestsPerMinute?: number;
+}
+
+export interface ProxyCheckResult {
+  total: number;
+  healthy: number;
+  unhealthy: number;
 }
 
 export interface ProxyCountryStats {
@@ -394,4 +429,64 @@ export interface PluginStatus {
   dir: string;
   plugins: PluginInfo[];
   errors: string[];
+}
+
+export interface BrowserProfileSeedConfig {
+  seedIsolatedHistory: boolean;
+  seedFullProfile: boolean;
+  defaultBrowserProfile: string;
+}
+
+export interface BrowserProfile {
+  id: string;
+  name: string;
+  isDefault: boolean;
+  entryCount: number;
+  cookieCount: number;
+  sizeBytes: number;
+  hasHistory: boolean;
+  hasCookies: boolean;
+  hasStorage: boolean;
+  hasFullSnapshot: boolean;
+  manualOpen: boolean;
+  manualPid?: number;
+  manualUrl?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface BrowserHistoryEntry {
+  url: string;
+  title?: string;
+  visitCount: number;
+  typedCount?: number;
+  lastVisitAt: string;
+  source?: string;
+}
+
+export interface BrowserHistoryList {
+  profileId: string;
+  profileName: string;
+  entries: BrowserHistoryEntry[];
+  total: number;
+}
+
+export interface ManualBrowserStatus {
+  running: boolean;
+  profileId?: string;
+  profileName?: string;
+  pid?: number;
+  url?: string;
+  proxyServer?: string;
+  startedAt?: string;
+}
+
+export interface BrowserProfileImportResult {
+  profileId: string;
+  format: string;
+  mode: string;
+  importedEntries: number;
+  totalEntries: number;
+  importedCookies: number;
+  appliedFullProfile: boolean;
 }

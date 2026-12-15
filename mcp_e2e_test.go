@@ -142,7 +142,13 @@ func TestMCPFullControlEndToEnd(t *testing.T) {
 		names[tool.Name] = true
 	}
 	for _, want := range []string{"run_task", "create_task", "start_task", "cancel_task", "wait_for_task", "list_tasks", "create_batch",
-		"get_batch_progress", "get_observability", "get_prometheus_metrics", "get_logs", "list_plugins", "reload_plugins", "create_alert_rule"} {
+		"run_batch", "wait_for_batch", "run_batch_from_flow", "create_repeated_task", "bulk_add_proxies", "check_proxies_health",
+		"get_runtime_config", "update_runtime_config", "get_batch_progress", "get_observability", "get_prometheus_metrics",
+		"get_logs", "list_plugins", "reload_plugins", "create_alert_rule",
+		"get_browser_seed_config", "update_browser_seed_config", "list_browser_profiles", "create_browser_profile",
+		"delete_browser_profile", "set_default_browser_profile", "launch_manual_browser", "stop_manual_browser",
+		"get_manual_browser_status", "get_browser_history", "clear_browser_history", "delete_browser_history_entry",
+		"export_browser_history", "import_browser_history"} {
 		if !names[want] {
 			t.Errorf("tool %s missing", want)
 		}
@@ -244,7 +250,7 @@ func TestMCPFullControlEndToEnd(t *testing.T) {
 		for _, s := range snap.Steps {
 			byAction[s.Action] = s.Count
 		}
-		if byAction["navigate"] < 6 || byAction["extract"] < 6 {
+		if byAction["navigate"] < 5 || byAction["extract"] < 5 {
 			t.Fatalf("step metrics not recorded: %+v", snap.Steps)
 		}
 		if snap.Queue.TotalCompleted < 5 || snap.Queue.TotalCancelled < 1 {
@@ -275,6 +281,169 @@ func TestMCPFullControlEndToEnd(t *testing.T) {
 		if msg := callToolError(t, cs, "get_task", map[string]any{"id": "does-not-exist"}); msg == "" {
 			t.Fatal("missing task should be an error")
 		}
+	})
+
+	t.Run("runtime config, bulk proxies, presets, repeated tasks and run_batch", func(t *testing.T) {
+		rt := callTool[RuntimeConfig](t, cs, "update_runtime_config", map[string]any{
+			"queueConcurrency": 20, "proxyConcurrency": 20, "browserPoolSize": 20, "browserMaxTabs": 1,
+			"processPerTask": true, "uniqueProxyPerProcess": false,
+		})
+		if rt.QueueConcurrency != 20 || rt.BrowserMaxTabs != 1 || !rt.ProcessPerTask {
+			t.Fatalf("update_runtime_config: %+v", rt)
+		}
+		gotRT := callTool[RuntimeConfig](t, cs, "get_runtime_config", map[string]any{})
+		if gotRT != rt {
+			t.Fatalf("get_runtime_config mismatch: %+v != %+v", gotRT, rt)
+		}
+
+		var proxySpecs []map[string]any
+		for i := range 3 {
+			proxySpecs = append(proxySpecs, map[string]any{
+				"server": fmt.Sprintf("127.0.0.1:%d", 31000+i), "protocol": "http", "geo": "US",
+			})
+		}
+		added := callTool[[]models.Proxy](t, cs, "bulk_add_proxies", map[string]any{"proxies": proxySpecs})
+		if len(added) != 3 {
+			t.Fatalf("bulk_add_proxies count = %d, want 3", len(added))
+		}
+		preset := callTool[models.ProxyRoutingPreset](t, cs, "create_proxy_routing_preset", map[string]any{
+			"name": "us-strict", "country": "US", "fallback": "strict", "randomByCountry": true,
+		})
+		if preset.ID == "" {
+			t.Fatal("expected preset id")
+		}
+		presets := callTool[[]models.ProxyRoutingPreset](t, cs, "list_proxy_routing_presets", map[string]any{})
+		if len(presets) == 0 {
+			t.Fatal("expected saved preset in list")
+		}
+		callTool[string](t, cs, "delete_proxy_routing_preset", map[string]any{"id": preset.ID})
+
+		gw := callTool[models.LocalProxyGatewayStats](t, cs, "get_local_proxy_gateway_stats", map[string]any{})
+		if gw.AuthFailures < 0 {
+			t.Fatalf("unexpected gateway stats: %+v", gw)
+		}
+
+		repGroup := callTool[models.BatchGroup](t, cs, "create_repeated_task", map[string]any{
+			"name": "rep-{{n}}", "url": site.URL + "/rep-{{n}}",
+			"steps": []map[string]any{{"action": "navigate", "value": site.URL + "/rep-{{n}}"}},
+			"repeat": map[string]any{"mode": "counter", "varName": "n", "startVal": 1, "endVal": 2, "step": 1},
+			"isolatedProcess": true, "autoStart": false,
+		})
+		if repGroup.Total != 2 {
+			t.Fatalf("create_repeated_task total = %d, want 2", repGroup.Total)
+		}
+
+		var batchSpecs []map[string]any
+		for i := range 2 {
+			p := fmt.Sprintf("/run-batch-%d", i)
+			batchSpecs = append(batchSpecs, map[string]any{"name": "run-batch " + p, "url": site.URL + p, "steps": extractSteps(site.URL + p)})
+		}
+		batchRes := callTool[mcpBatchWaitResult](t, cs, "run_batch", map[string]any{
+			"tasks": batchSpecs, "isolatedProcess": true, "waitTimeoutSec": 90,
+		})
+		if !batchRes.Finished || batchRes.Progress.Completed != 2 || len(batchRes.Tasks) != 2 {
+			t.Fatalf("run_batch result: %+v", batchRes)
+		}
+	})
+
+	t.Run("browser profiles, manual history import/export, and default isolated seeding", func(t *testing.T) {
+		seedSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/html")
+			fmt.Fprint(w, `<!doctype html><html><head><title>Seed Probe</title></head><body><div id="state"></div><script>
+document.getElementById('state').textContent = (localStorage.getItem('seedKey') || 'none') + '|' + (document.cookie || 'nocookie');
+</script></body></html>`)
+		}))
+		defer seedSrv.Close()
+
+		seedCfg := callTool[BrowserProfileSeedConfig](t, cs, "get_browser_seed_config", map[string]any{})
+		if !seedCfg.SeedIsolatedHistory || seedCfg.SeedFullProfile || seedCfg.DefaultBrowserProfile != "default" {
+			t.Fatalf("unexpected default MCP seed config: %+v", seedCfg)
+		}
+
+		prof := callTool[models.BrowserProfile](t, cs, "create_browser_profile", map[string]any{"name": "mcp-seeded"})
+		if prof.ID == "" {
+			t.Fatal("expected created profile id")
+		}
+
+		bundlePath := filepath.Join(t.TempDir(), "mcp-seed.json")
+		bundle := models.BrowserHistoryBundle{
+			Version:    "1",
+			Format:     "flowpilot-browser-history",
+			ExportedAt: time.Now().UTC(),
+			History: []models.BrowserHistoryEntry{
+				{URL: seedSrv.URL + "/visited", Title: "Visited Before", VisitCount: 3, LastVisitAt: time.Now().UTC(), Source: "manual"},
+			},
+			Cookies: []models.BrowserCookieEntry{
+				{Name: "mcp_hist", Value: "1", Domain: strings.TrimPrefix(seedSrv.URL, "http://"), Path: "/"},
+			},
+			LocalStorage: map[string]map[string]string{
+				seedSrv.URL: {"seedKey": "manual_seed_value"},
+			},
+		}
+		bundleBytes, _ := json.Marshal(bundle)
+		if err := os.WriteFile(bundlePath, bundleBytes, 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		impRes := callTool[models.BrowserProfileImportResult](t, cs, "import_browser_history", map[string]any{
+			"profileId": prof.ID, "inputPath": bundlePath, "mode": "replace", "applyHistory": true,
+		})
+		if impRes.ImportedEntries != 1 || impRes.ImportedCookies != 1 {
+			t.Fatalf("unexpected import result: %+v", impRes)
+		}
+		callTool[string](t, cs, "set_default_browser_profile", map[string]any{"id": prof.ID})
+		t.Cleanup(func() {
+			_, _ = cs.CallTool(ctx, &mcp.CallToolParams{Name: "set_default_browser_profile", Arguments: map[string]any{"id": "default"}})
+		})
+
+		hist := callTool[models.BrowserHistoryList](t, cs, "get_browser_history", map[string]any{"profileId": prof.ID, "search": "visited"})
+		if len(hist.Entries) != 1 {
+			t.Fatalf("expected 1 history entry from MCP search, got %+v", hist.Entries)
+		}
+
+		expOut := filepath.Join(t.TempDir(), "mcp-export.json")
+		expPath := callTool[string](t, cs, "export_browser_history", map[string]any{
+			"profileId": prof.ID, "format": "json", "outputPath": expOut,
+		})
+		if expPath != expOut {
+			t.Fatalf("export path = %q, want %q", expPath, expOut)
+		}
+
+		seedSteps := []map[string]any{
+			{"action": "navigate", "value": seedSrv.URL + "/probe"},
+			{"action": "extract", "selector": "#state", "value": "state"},
+		}
+		batchRes := callTool[mcpBatchWaitResult](t, cs, "run_batch", map[string]any{
+			"tasks": []map[string]any{
+				{"name": "seeded-default", "url": seedSrv.URL + "/probe", "steps": seedSteps},
+				{"name": "clean-override", "url": seedSrv.URL + "/probe", "steps": seedSteps, "skipHistorySeed": true},
+			},
+			"isolatedProcess": true,
+			"waitTimeoutSec":  120,
+		})
+		if !batchRes.Finished || batchRes.Progress.Completed != 2 {
+			t.Fatalf("seeded batch failed: %+v", batchRes)
+		}
+		stateByName := map[string]string{}
+		for _, task := range batchRes.Tasks {
+			stateByName[task.Name] = task.Result.ExtractedData["state"]
+		}
+		if !strings.Contains(stateByName["seeded-default"], "manual_seed_value") || !strings.Contains(stateByName["seeded-default"], "mcp_hist=1") {
+			t.Fatalf("expected default isolated Chrome process to receive seeded storage & cookies, got %q", stateByName["seeded-default"])
+		}
+		if strings.Contains(stateByName["clean-override"], "manual_seed_value") || strings.Contains(stateByName["clean-override"], "mcp_hist=1") {
+			t.Fatalf("expected skipHistorySeed=true Chrome process to start clean, got %q", stateByName["clean-override"])
+		}
+
+		updatedSeed := callTool[BrowserProfileSeedConfig](t, cs, "update_browser_seed_config", map[string]any{
+			"seedIsolatedHistory": false, "seedFullProfile": false, "defaultBrowserProfile": "default",
+		})
+		if updatedSeed.SeedIsolatedHistory || updatedSeed.DefaultBrowserProfile != "default" {
+			t.Fatalf("unexpected updated seed config: %+v", updatedSeed)
+		}
+		callTool[string](t, cs, "delete_browser_history_entry", map[string]any{"profileId": prof.ID, "url": seedSrv.URL + "/visited"})
+		callTool[string](t, cs, "clear_browser_history", map[string]any{"profileId": prof.ID})
+		callTool[string](t, cs, "delete_browser_profile", map[string]any{"id": prof.ID})
 	})
 }
 

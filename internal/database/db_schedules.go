@@ -12,18 +12,18 @@ import (
 	"flowpilot/internal/models"
 )
 
-const scheduleColumns = `id, name, cron_expr, flow_id, url, proxy_server, proxy_username, proxy_password, proxy_geo, proxy_protocol, priority, tags, enabled, last_run_at, next_run_at, created_at, updated_at`
+const scheduleColumns = `id, name, cron_expr, flow_id, url, proxy_server, proxy_username, proxy_password, proxy_geo, proxy_protocol, proxy_fallback, proxy_unique, priority, tags, enabled, last_run_at, next_run_at, created_at, updated_at`
 
 func (db *DB) scanSchedule(row scanner) (*models.Schedule, error) {
 	var s models.Schedule
 	var tagsJSON string
-	var enabledInt int
+	var enabledInt, proxyUniqueInt int
 	var lastRunAt, nextRunAt sql.NullTime
 
 	err := row.Scan(
 		&s.ID, &s.Name, &s.CronExpr, &s.FlowID, &s.URL,
 		&s.ProxyConfig.Server, &s.ProxyConfig.Username, &s.ProxyConfig.Password,
-		&s.ProxyConfig.Geo, &s.ProxyConfig.Protocol,
+		&s.ProxyConfig.Geo, &s.ProxyConfig.Protocol, &s.ProxyConfig.Fallback, &proxyUniqueInt,
 		&s.Priority, &tagsJSON, &enabledInt,
 		&lastRunAt, &nextRunAt, &s.CreatedAt, &s.UpdatedAt,
 	)
@@ -32,6 +32,7 @@ func (db *DB) scanSchedule(row scanner) (*models.Schedule, error) {
 	}
 
 	s.Enabled = enabledInt != 0
+	s.ProxyConfig.Unique = proxyUniqueInt != 0
 
 	if lastRunAt.Valid {
 		s.LastRunAt = &lastRunAt.Time
@@ -85,10 +86,10 @@ func (db *DB) CreateSchedule(ctx context.Context, s models.Schedule) error {
 	}
 
 	_, err = db.conn.ExecContext(ctx, `
-		INSERT INTO schedules (id, name, cron_expr, flow_id, url, proxy_server, proxy_username, proxy_password, proxy_geo, proxy_protocol, priority, tags, enabled, last_run_at, next_run_at, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		INSERT INTO schedules (id, name, cron_expr, flow_id, url, proxy_server, proxy_username, proxy_password, proxy_geo, proxy_protocol, proxy_fallback, proxy_unique, priority, tags, enabled, last_run_at, next_run_at, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		s.ID, s.Name, s.CronExpr, s.FlowID, s.URL,
-		s.ProxyConfig.Server, encUsername, encPassword, s.ProxyConfig.Geo, string(s.ProxyConfig.Protocol),
+		s.ProxyConfig.Server, encUsername, encPassword, s.ProxyConfig.Geo, string(s.ProxyConfig.Protocol), string(s.ProxyConfig.Fallback), boolToInt(s.ProxyConfig.Unique),
 		s.Priority, string(tagsJSON), enabled,
 		s.LastRunAt, s.NextRunAt, s.CreatedAt, s.UpdatedAt,
 	)
@@ -149,10 +150,10 @@ func (db *DB) UpdateSchedule(ctx context.Context, s models.Schedule) error {
 	}
 
 	res, err := db.conn.ExecContext(ctx, `
-		UPDATE schedules SET name = ?, cron_expr = ?, flow_id = ?, url = ?, proxy_server = ?, proxy_username = ?, proxy_password = ?, proxy_geo = ?, proxy_protocol = ?, priority = ?, tags = ?, enabled = ?, next_run_at = ?, updated_at = ?
+		UPDATE schedules SET name = ?, cron_expr = ?, flow_id = ?, url = ?, proxy_server = ?, proxy_username = ?, proxy_password = ?, proxy_geo = ?, proxy_protocol = ?, proxy_fallback = ?, proxy_unique = ?, priority = ?, tags = ?, enabled = ?, next_run_at = ?, updated_at = ?
 		WHERE id = ?`,
 		s.Name, s.CronExpr, s.FlowID, s.URL,
-		s.ProxyConfig.Server, encUsername, encPassword, s.ProxyConfig.Geo, string(s.ProxyConfig.Protocol),
+		s.ProxyConfig.Server, encUsername, encPassword, s.ProxyConfig.Geo, string(s.ProxyConfig.Protocol), string(s.ProxyConfig.Fallback), boolToInt(s.ProxyConfig.Unique),
 		s.Priority, string(tagsJSON), enabled, s.NextRunAt, s.UpdatedAt,
 		s.ID,
 	)

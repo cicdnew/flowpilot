@@ -52,6 +52,7 @@ func (a *App) GetPrometheusMetrics() string {
 	appendMetric("Proxy-keyed browser capacity.", "gauge", "flowpilot_proxy_browser_pool_capacity", proxyPoolMetrics.MaxBrowsers)
 	appendMetric("Proxy-keyed active tab count.", "gauge", "flowpilot_proxy_browser_pool_active_tabs", proxyPoolMetrics.ActiveTabs)
 	appendMetric("Proxy-keyed idle browser count.", "gauge", "flowpilot_proxy_browser_pool_idle_browsers", proxyPoolMetrics.IdleBrowsers)
+	appendMetric("Active isolated single-process Chromium instances.", "gauge", "flowpilot_isolated_browsers_active", proxyPoolMetrics.IsolatedBrowsers)
 	plugins := a.pluginRegistry().List()
 	running, restarts := 0, 0
 	for _, p := range plugins {

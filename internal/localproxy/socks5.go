@@ -176,14 +176,18 @@ func dialViaUpstream(_ string, upstream models.ProxyConfig, target string) (net.
 func dialViaHTTPConnect(upstream models.ProxyConfig, target string, useTLS bool) (net.Conn, error) {
 	var conn net.Conn
 	var err error
+	dialer := &net.Dialer{Timeout: 15 * time.Second}
 	if useTLS {
 		host, _, splitErr := net.SplitHostPort(upstream.Server)
 		if splitErr != nil {
 			host = upstream.Server
 		}
-		conn, err = tls.Dial("tcp", upstream.Server, &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12})
+		tlsDialer := &tls.Dialer{
+			NetDialer: dialer,
+			Config:    &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12},
+		}
+		conn, err = tlsDialer.DialContext(context.Background(), "tcp", upstream.Server)
 	} else {
-		dialer := net.Dialer{Timeout: 15 * time.Second}
 		conn, err = dialer.DialContext(context.Background(), "tcp", upstream.Server)
 	}
 	if err != nil {

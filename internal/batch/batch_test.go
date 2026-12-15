@@ -486,3 +486,52 @@ func TestExtractDomainParseError(t *testing.T) {
 		t.Errorf("expected empty for invalid URL, got %q", got)
 	}
 }
+
+func TestCreateBatchFromFlow_UniqueProxyAndPerTaskProxies(t *testing.T) {
+	db := setupTestDB(t)
+	engine := New(db)
+	flow := makeFlow()
+	input := models.AdvancedBatchInput{
+		FlowID:             flow.ID,
+		URLs:               []string{"https://a.example.com", "https://b.example.com"},
+		Priority:           5,
+		UniqueProxyPerTask: true,
+		IsolatedProcess:    true,
+		ProxyFallback:      "strict",
+		Proxies: []models.ProxyConfig{
+			{Server: "10.0.0.1:8080", Protocol: models.ProxyHTTP},
+			{Server: "10.0.0.2:8080", Protocol: models.ProxySOCKS5},
+		},
+	}
+
+	_, tasks, err := engine.CreateBatchFromFlow(context.Background(), flow, input)
+	if err != nil {
+		t.Fatalf("CreateBatchFromFlow: %v", err)
+	}
+	if len(tasks) != 2 {
+		t.Fatalf("tasks = %d, want 2", len(tasks))
+	}
+	if !tasks[0].IsolatedBrowser || !tasks[1].IsolatedBrowser {
+		t.Fatal("expected IsolatedBrowser=true on batch tasks")
+	}
+	if tasks[0].Proxy.Server != "10.0.0.1:8080" || tasks[1].Proxy.Server != "10.0.0.2:8080" {
+		t.Fatalf("unexpected per-task proxies: %#v, %#v", tasks[0].Proxy, tasks[1].Proxy)
+	}
+
+	autoInput := models.AdvancedBatchInput{
+		FlowID:             flow.ID,
+		URLs:               []string{"https://c.example.com", "https://d.example.com"},
+		Priority:           5,
+		UniqueProxyPerTask: true,
+		ProxyFallback:      "any_healthy",
+	}
+	_, autoTasks, err := engine.CreateBatchFromFlow(context.Background(), flow, autoInput)
+	if err != nil {
+		t.Fatalf("CreateBatchFromFlow auto: %v", err)
+	}
+	for i, tk := range autoTasks {
+		if !tk.Proxy.Unique || !tk.IsolatedBrowser || tk.Proxy.Fallback != models.ProxyFallbackAny {
+			t.Fatalf("auto task %d routing mismatch: %+v isolated=%v", i, tk.Proxy, tk.IsolatedBrowser)
+		}
+	}
+}

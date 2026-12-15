@@ -1,6 +1,7 @@
 <script lang="ts">
-  import { CreateBatch } from '../../wailsjs/go/main/App';
-  import type { TaskStep } from '../lib/types';
+  import { CreateBatchWithOptions } from '../../wailsjs/go/main/App';
+  import BrowserProfileSelect from './BrowserProfileSelect.svelte';
+  import type { ProxyRoutingFallback, TaskStep } from '../lib/types';
   import { createEventDispatcher } from 'svelte';
 
   const dispatch = createEventDispatcher();
@@ -13,6 +14,13 @@
   }
 
   let autoStart = true;
+  let uniqueProxyPerTask = true;
+  let isolatedProcess = true;
+  let browserProfileId = '';
+  let skipHistorySeed = false;
+  let proxyCountry = '';
+  let proxyFallback: ProxyRoutingFallback = 'strict';
+  let bulkUrlsText = '';
   let errorMessage = '';
   let submitting = false;
   let entries: BatchEntry[] = [
@@ -21,6 +29,20 @@
 
   function addEntry() {
     entries = [...entries, { name: '', url: '', priority: 5, steps: [{ action: 'navigate', value: '', selector: '' }] }];
+  }
+
+  function populateFromBulkUrls() {
+    const urls = bulkUrlsText
+      .split('\n')
+      .map((u) => u.trim())
+      .filter(Boolean);
+    if (urls.length === 0) return;
+    entries = urls.map((url, idx) => ({
+      name: `Parallel Task ${idx + 1}`,
+      url,
+      priority: 5,
+      steps: [{ action: 'navigate', value: url, selector: '' }],
+    }));
   }
 
   function removeEntry(i: number) {
@@ -35,6 +57,7 @@
     if (!canSubmit()) return;
     submitting = true;
 
+    const normalizedGeo = proxyCountry.trim().toUpperCase();
     const inputs = entries.map(e => ({
       name: e.name,
       url: e.url,
@@ -44,13 +67,23 @@
         }
         return s;
       }),
-      proxy: { server: '', username: '', password: '', geo: '' },
+      proxy: {
+        server: '',
+        username: '',
+        password: '',
+        geo: normalizedGeo,
+        fallback: proxyFallback,
+        unique: uniqueProxyPerTask,
+      },
       priority: e.priority,
+      isolatedBrowser: isolatedProcess || uniqueProxyPerTask,
+      browserProfileId,
+      skipHistorySeed,
     }));
 
     try {
       errorMessage = '';
-      await CreateBatch(inputs as any, autoStart);
+      await CreateBatchWithOptions(inputs as any, autoStart, uniqueProxyPerTask, isolatedProcess);
       dispatch('created');
       dispatch('close');
     } catch (err: any) {
@@ -69,11 +102,41 @@
     </div>
 
     <div class="modal-body">
-      <div class="form-group">
+      <div class="form-row" style="margin-bottom: 10px; align-items: center;">
         <label class="checkbox">
           <input type="checkbox" bind:checked={autoStart} />
           Auto-start all tasks
         </label>
+        <label class="checkbox">
+          <input type="checkbox" bind:checked={isolatedProcess} />
+          1 Chrome process per task
+        </label>
+        <label class="checkbox">
+          <input type="checkbox" bind:checked={uniqueProxyPerTask} />
+          1 unique proxy per process
+        </label>
+      </div>
+      <BrowserProfileSelect bind:browserProfileId bind:skipHistorySeed disabled={submitting} />
+      <div class="form-row" style="margin-bottom: 10px;">
+        <div class="form-group">
+          <label for="batch-proxy-geo">Proxy Country (optional)</label>
+          <input id="batch-proxy-geo" bind:value={proxyCountry} placeholder="Blank = any healthy" />
+        </div>
+        <div class="form-group">
+          <label for="batch-proxy-fallback">Proxy Fallback</label>
+          <select id="batch-proxy-fallback" bind:value={proxyFallback}>
+            <option value="strict">Strict (never duplicate proxy)</option>
+            <option value="any_healthy">Any healthy unique proxy</option>
+            <option value="direct">Fallback to direct</option>
+          </select>
+        </div>
+      </div>
+      <div class="form-group" style="margin-bottom: 12px;">
+        <label for="batch-bulk-urls">Quick Parallel URLs (paste 10–20 URLs, one per line)</label>
+        <div class="form-row">
+          <textarea id="batch-bulk-urls" bind:value={bulkUrlsText} rows="2" placeholder="https://example.com/1&#10;https://example.com/2"></textarea>
+          <button type="button" class="btn-secondary btn-sm" on:click={populateFromBulkUrls} disabled={!bulkUrlsText.trim()}>Generate Rows</button>
+        </div>
       </div>
 
       {#each entries as entry, i}

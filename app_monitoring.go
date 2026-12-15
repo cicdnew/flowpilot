@@ -53,13 +53,17 @@ func (a *App) GetSystemHealth() monitoring.HealthStatus {
 		},
 		"browser_pool": func() monitoring.Component {
 			stats := a.getSharedPoolMetrics()
-			if a.pool == nil && stats.MaxBrowsers == 0 {
+			proxyStats := a.getProxyPoolMetrics()
+			if a.pool == nil && stats.MaxBrowsers == 0 && proxyStats.IsolatedBrowsers == 0 {
 				return monitoring.Component{Status: "degraded", Message: "Browser pool not initialized"}
 			}
-			if stats.TotalBrowsers > stats.MaxBrowsers {
+			if stats.MaxBrowsers > 0 && stats.TotalBrowsers > stats.MaxBrowsers {
 				return monitoring.Component{Status: "degraded", Message: "Browser pool over capacity"}
 			}
-			return monitoring.Component{Status: "healthy"}
+			return monitoring.Component{
+				Status:  "healthy",
+				Message: fmt.Sprintf("isolated=%d pooled=%d proxy_pools=%d", proxyStats.IsolatedBrowsers, stats.TotalBrowsers, proxyStats.Pools),
+			}
 		},
 		"proxy_manager": func() monitoring.Component {
 			if a.proxyManager == nil {

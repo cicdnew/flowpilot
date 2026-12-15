@@ -57,6 +57,9 @@ func (e *Engine) CreateBatchFromFlow(ctx context.Context, flow models.RecordedFl
 		vars.Name = name
 
 		proxyConfig := input.Proxy
+		if i < len(input.Proxies) {
+			proxyConfig = input.Proxies[i]
+		}
 		if strings.TrimSpace(input.ProxyCountry) != "" {
 			proxyConfig.Server = ""
 			proxyConfig.Username = ""
@@ -65,6 +68,12 @@ func (e *Engine) CreateBatchFromFlow(ctx context.Context, flow models.RecordedFl
 		}
 		if strings.TrimSpace(input.ProxyFallback) != "" {
 			proxyConfig.Fallback = models.ProxyRoutingFallback(input.ProxyFallback)
+		}
+		if input.UniqueProxyPerTask && proxyConfig.Server == "" {
+			proxyConfig.Unique = true
+			if proxyConfig.Fallback == "" {
+				proxyConfig.Fallback = models.ProxyFallbackStrict
+			}
 		}
 
 		adjustedSteps := make([]models.TaskStep, len(steps))
@@ -80,20 +89,23 @@ func (e *Engine) CreateBatchFromFlow(ctx context.Context, flow models.RecordedFl
 		}
 
 		task := models.Task{
-			ID:            uuid.New().String(),
-			Name:          name,
-			URL:           rawURL,
-			Steps:         adjustedSteps,
-			Proxy:         proxyConfig,
-			Priority:      models.TaskPriority(input.Priority),
-			Status:        models.TaskStatusPending,
-			MaxRetries:    3,
-			Tags:          input.Tags,
-			CreatedAt:     time.Now(),
-			BatchID:       batchID,
-			FlowID:        flow.ID,
-			Timeout:       input.Timeout,
-			LoggingPolicy: input.LoggingPolicy,
+			ID:              uuid.New().String(),
+			Name:            name,
+			URL:             rawURL,
+			Steps:           adjustedSteps,
+			Proxy:           proxyConfig,
+			Priority:        models.TaskPriority(input.Priority),
+			Status:          models.TaskStatusPending,
+			MaxRetries:      3,
+			Tags:            input.Tags,
+			CreatedAt:       time.Now(),
+			BatchID:         batchID,
+			FlowID:          flow.ID,
+			Timeout:          input.Timeout,
+			LoggingPolicy:    input.LoggingPolicy,
+			IsolatedBrowser:  input.IsolatedProcess || input.UniqueProxyPerTask,
+			BrowserProfileID: input.BrowserProfileID,
+			SkipHistorySeed:  input.SkipHistorySeed,
 		}
 
 		if err := e.db.CreateTaskTx(ctx, tx, task); err != nil {

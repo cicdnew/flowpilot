@@ -45,15 +45,24 @@ type taskStateWrite struct {
 	change database.TaskStateChange
 }
 
+type preReservedProxy struct {
+	lease        *proxy.Reservation
+	fallbackUsed bool
+	direct       bool
+}
+
 type Queue struct {
 	db                    *database.DB
 	runner                *browser.Runner
 	proxyManager          *proxy.Manager
 	workerCount           int
+	targetWorkers         int
+	liveWorkers           int
 	maxPending            int
 	onEvent               EventCallback
 	metrics               models.QueueMetrics
 	proxyConcurrencyLimit int
+	uniqueProxyPerProcess atomic.Bool
 	retryBackoffBaseMs    int
 	drainTimeout          time.Duration
 	persistenceBatchSize  int
@@ -71,6 +80,7 @@ type Queue struct {
 	pausedPQ       taskHeap            // tasks from paused batches
 	heapSet        map[string]*heapItem // O(1) lookup for pq
 	pausedSet      map[string]*heapItem // O(1) lookup for pausedPQ
+	preReserved    map[string]preReservedProxy
 
 	persistMu               sync.RWMutex
 	persistenceClosed       bool
@@ -96,6 +106,8 @@ func New(db *database.DB, runner *browser.Runner, maxConcurrency int, onEvent Ev
 		db:                   db,
 		runner:               runner,
 		workerCount:          maxConcurrency,
+		targetWorkers:        maxConcurrency,
+		liveWorkers:          maxConcurrency,
 		maxPending:           maxConcurrency * 10, // default: 10x concurrency limit
 		onEvent:              onEvent,
 		metrics:              models.QueueMetrics{},
@@ -106,6 +118,7 @@ func New(db *database.DB, runner *browser.Runner, maxConcurrency int, onEvent Ev
 		pausedPQ:             make(taskHeap, 0),
 		heapSet:              make(map[string]*heapItem, maxConcurrency*10),
 		pausedSet:            make(map[string]*heapItem, maxConcurrency*10),
+		preReserved:          make(map[string]preReservedProxy),
 		running:              make(map[string]context.CancelFunc),
 		cancelled:            make(map[string]bool),
 		retrying:             make(map[string]chan struct{}),
@@ -159,6 +172,36 @@ func (q *Queue) SetProxyConcurrencyLimit(limit int) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	q.proxyConcurrencyLimit = limit
+	q.cond.Broadcast()
+}
+
+func (q *Queue) SetUniqueProxyPerProcess(enabled bool) {
+	q.uniqueProxyPerProcess.Store(enabled)
+	q.cond.Broadcast()
+}
+
+func (q *Queue) IsUniqueProxyPerProcess() bool {
+	return q.uniqueProxyPerProcess.Load()
+}
+
+func (q *Queue) SetMaxConcurrency(limit int) {
+	if limit <= 0 {
+		limit = 1
+	}
+	q.mu.Lock()
+	q.workerCount = limit
+	q.targetWorkers = limit
+	if q.maxPending < limit*10 {
+		q.maxPending = limit * 10
+	}
+	for q.liveWorkers < q.targetWorkers && !q.stopped {
+		q.liveWorkers++
+		q.workerWg.Add(1)
+		go func() {
+			q.worker(0)
+		}()
+	}
+	q.mu.Unlock()
 	q.cond.Broadcast()
 }
 
@@ -748,6 +791,11 @@ func (q *Queue) worker(_ int) {
 				q.executeTask(item.ctx, item.task, countsAgainstProxyLimit, autoProxy)
 				goto next
 			}
+			if q.liveWorkers > q.targetWorkers {
+				q.liveWorkers--
+				q.mu.Unlock()
+				return
+			}
 			q.cond.Wait()
 		}
 		q.mu.Unlock()
@@ -774,7 +822,7 @@ func (q *Queue) dequeueRunnableLocked() (*heapItem, bool, bool) {
 			deferred = append(deferred, item)
 			continue
 		}
-		if q.deferForUnavailableProxyLocked(item, autoProxy, &deferred) {
+		if q.reserveOrDeferProxyLocked(item, autoProxy, &deferred) {
 			continue
 		}
 
@@ -854,7 +902,8 @@ func (q *Queue) handlePausedItemLocked(item *heapItem) bool {
 }
 
 func (q *Queue) proxyUsageForItemLocked(item *heapItem) (bool, bool) {
-	autoProxy := item.task.Proxy.Server == "" && q.proxyManager != nil && (item.task.Proxy.Geo != "" || item.task.Proxy.Fallback != "")
+	requireUnique := item.task.Proxy.Unique || q.uniqueProxyPerProcess.Load()
+	autoProxy := item.task.Proxy.Server == "" && q.proxyManager != nil && (item.task.Proxy.Geo != "" || item.task.Proxy.Fallback != "" || requireUnique)
 	countsAgainstProxyLimit := item.task.Proxy.Server != "" || autoProxy
 	return autoProxy, countsAgainstProxyLimit
 }
@@ -863,21 +912,44 @@ func (q *Queue) proxyLimitReached(countsAgainstProxyLimit bool) bool {
 	return countsAgainstProxyLimit && q.proxyConcurrencyLimit > 0 && q.runningProxied >= q.proxyConcurrencyLimit
 }
 
-func (q *Queue) deferForUnavailableProxyLocked(item *heapItem, autoProxy bool, deferred *[]*heapItem) bool {
+func (q *Queue) reserveOrDeferProxyLocked(item *heapItem, autoProxy bool, deferred *[]*heapItem) bool {
 	if !autoProxy || q.proxyManager == nil {
 		return false
 	}
+	exclusive := item.task.Proxy.Unique || q.uniqueProxyPerProcess.Load()
 	fallback := item.task.Proxy.Fallback
 	if fallback == "" {
 		fallback = models.ProxyFallbackStrict
 	}
-	available, wait, err := q.proxyManager.HasAvailableProxy(item.ctx, item.task.Proxy.Geo, fallback)
-	if err != nil || available {
+	var (
+		lease        *proxy.Reservation
+		fallbackUsed bool
+		direct       bool
+		err          error
+	)
+	if exclusive {
+		lease, fallbackUsed, direct, err = q.proxyManager.ReserveUniqueProxyWithFallback(item.ctx, item.task.Proxy.Geo, fallback)
+	} else {
+		lease, fallbackUsed, direct, err = q.proxyManager.ReserveProxyWithFallback(item.ctx, item.task.Proxy.Geo, fallback)
+	}
+	if err != nil {
+		if errors.Is(err, proxy.ErrProxyRateLimited) || errors.Is(err, proxy.ErrProxyInUse) {
+			_, wait, _ := q.proxyManager.HasAvailableProxyWithOptions(item.ctx, item.task.Proxy.Geo, fallback, exclusive)
+			*deferred = append(*deferred, item)
+			q.scheduleProxyWake(wait)
+			return true
+		}
 		return false
 	}
-	*deferred = append(*deferred, item)
-	q.scheduleProxyWake(wait)
-	return true
+	if q.preReserved == nil {
+		q.preReserved = make(map[string]preReservedProxy)
+	}
+	q.preReserved[item.task.ID] = preReservedProxy{
+		lease:        lease,
+		fallbackUsed: fallbackUsed,
+		direct:       direct,
+	}
+	return false
 }
 
 func (q *Queue) restoreDeferredLocked(deferred []*heapItem) {
@@ -896,32 +968,72 @@ func (q *Queue) markRunningLocked(item *heapItem, countsAgainstProxyLimit bool) 
 
 func (q *Queue) executeTask(ctx context.Context, task models.Task, countsAgainstProxyLimit bool, autoProxy bool) {
 	defer q.finishExecuteTask(task.ID, &countsAgainstProxyLimit)
+
+	var reservation *proxy.Reservation
+	var releaseOnce sync.Once
+	releaseReservation := func(success bool) {
+		if reservation == nil {
+			return
+		}
+		releaseOnce.Do(func() {
+			q.completeTaskReservation(task, reservation, success)
+			q.cond.Broadcast()
+		})
+	}
+	defer releaseReservation(false)
+
 	if q.shouldSkipExecution(task.ID) {
+		if pre, ok := q.takePreReservedProxy(task.ID); ok && pre.lease != nil {
+			reservation = pre.lease
+		}
 		return
 	}
 
 	taskCtx, cancel := q.newTaskContext(ctx, task.Timeout)
 	defer cancel()
 	if q.shouldSkipExecution(task.ID) {
+		if pre, ok := q.takePreReservedProxy(task.ID); ok && pre.lease != nil {
+			reservation = pre.lease
+		}
 		return
 	}
 	q.setTaskCancel(task.ID, cancel)
 
-	var reservation *proxy.Reservation
+	templateProxy := task.Proxy
 	var ok bool
 	task, reservation, countsAgainstProxyLimit, ok = q.prepareAutoProxy(taskCtx, task, countsAgainstProxyLimit, autoProxy)
 	if !ok {
 		return
+	}
+	if task.AssignedProxy == "" && task.Proxy.Server != "" {
+		task.AssignedProxy = formatSafeProxy(task.Proxy)
+		task.AssignedProxyGeo = task.Proxy.Geo
 	}
 
 	if err := q.enqueueTaskStateChange(database.TaskStateChange{TaskID: task.ID, Status: models.TaskStatusRunning}); err != nil {
 		emitUpdateStatusError(q, task.ID, err)
 		return
 	}
-	q.emitEvent(task.ID, models.TaskStatusRunning, "")
+	if task.AssignedProxy != "" {
+		q.persistExecutionMeta(taskCtx, task.ID, task.AssignedProxy, task.AssignedProxyGeo, 0)
+	}
+	q.emitTaskEvent(models.TaskEvent{
+		TaskID:        task.ID,
+		Status:        models.TaskStatusRunning,
+		AssignedProxy: task.AssignedProxy,
+	})
 
 	result, err := q.runner.RunTask(taskCtx, task)
-	q.completeTaskReservation(task, reservation, err)
+	releaseReservation(err == nil)
+	if result != nil {
+		if result.AssignedProxy == "" && task.AssignedProxy != "" {
+			result.AssignedProxy = task.AssignedProxy
+			result.AssignedProxyGeo = task.AssignedProxyGeo
+		}
+		if result.AssignedProxy != "" || result.BrowserPID > 0 {
+			q.persistExecutionMeta(ctx, task.ID, result.AssignedProxy, result.AssignedProxyGeo, result.BrowserPID)
+		}
+	}
 	if err == nil {
 		q.handleSuccess(taskCtx, task, result)
 		return
@@ -930,6 +1042,7 @@ func (q *Queue) executeTask(ctx context.Context, task models.Task, countsAgainst
 		return
 	}
 
+	task.Proxy = templateProxy
 	retry := q.handleFailure(ctx, task, err, result)
 	if retry.shouldRetry {
 		q.workerWg.Add(1)
@@ -983,16 +1096,67 @@ func (q *Queue) setTaskCancel(taskID string, cancel context.CancelFunc) {
 	q.running[taskID] = cancel
 }
 
+func formatSafeProxy(cfg models.ProxyConfig) string {
+	if cfg.Server == "" {
+		return ""
+	}
+	proto := cfg.Protocol
+	if proto == "" {
+		proto = models.ProxyHTTP
+	}
+	return string(proto) + "://" + cfg.Server
+}
+
+func (q *Queue) takePreReservedProxy(taskID string) (preReservedProxy, bool) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.preReserved == nil {
+		return preReservedProxy{}, false
+	}
+	pre, ok := q.preReserved[taskID]
+	if ok {
+		delete(q.preReserved, taskID)
+	}
+	return pre, ok
+}
+
+func (q *Queue) persistExecutionMeta(ctx context.Context, taskID, assignedProxy, assignedProxyGeo string, browserPID int) {
+	if q.db == nil {
+		return
+	}
+	dbCtx, cancel := q.dbWriteContext(context.WithoutCancel(ctx))
+	defer cancel()
+	_ = q.db.UpdateTaskExecutionMeta(dbCtx, taskID, assignedProxy, assignedProxyGeo, browserPID)
+}
+
 func (q *Queue) prepareAutoProxy(taskCtx context.Context, task models.Task, countsAgainstProxyLimit bool, autoProxy bool) (models.Task, *proxy.Reservation, bool, bool) {
 	pm := q.getProxyManager()
 	if !autoProxy || pm == nil {
 		return task, nil, countsAgainstProxyLimit, true
 	}
+	reqGeo := task.Proxy.Geo
+	exclusive := task.Proxy.Unique || q.uniqueProxyPerProcess.Load()
 	fallback := task.Proxy.Fallback
 	if fallback == "" {
 		fallback = models.ProxyFallbackStrict
 	}
-	lease, fallbackUsed, direct, err := pm.ReserveProxyWithFallback(taskCtx, task.Proxy.Geo, fallback)
+
+	var (
+		lease        *proxy.Reservation
+		fallbackUsed bool
+		direct       bool
+		err          error
+	)
+	if pre, ok := q.takePreReservedProxy(task.ID); ok {
+		lease = pre.lease
+		fallbackUsed = pre.fallbackUsed
+		direct = pre.direct
+	} else if exclusive {
+		lease, fallbackUsed, direct, err = pm.ReserveUniqueProxyWithFallback(taskCtx, reqGeo, fallback)
+	} else {
+		lease, fallbackUsed, direct, err = pm.ReserveProxyWithFallback(taskCtx, reqGeo, fallback)
+	}
+
 	if err != nil {
 		if errors.Is(err, proxy.ErrNoHealthyProxies) {
 			q.releaseExecutionProxySlot(&countsAgainstProxyLimit)
@@ -1001,15 +1165,21 @@ func (q *Queue) prepareAutoProxy(taskCtx context.Context, task models.Task, coun
 		return task, nil, countsAgainstProxyLimit, false
 	}
 	if lease != nil {
-		task.Proxy = lease.ProxyConfig()
-		task.Proxy.Fallback = fallback
+		assigned := lease.ProxyConfig()
+		assigned.Fallback = fallback
+		assigned.Unique = task.Proxy.Unique
+		task.Proxy = assigned
+		task.AssignedProxy = formatSafeProxy(assigned)
+		task.AssignedProxyGeo = assigned.Geo
 	}
 	if direct {
 		task.Proxy = models.ProxyConfig{}
+		task.AssignedProxy = "direct"
+		task.AssignedProxyGeo = ""
 		q.releaseExecutionProxySlot(&countsAgainstProxyLimit)
 	}
 	if fallbackUsed {
-		q.emitEvent(task.ID, models.TaskStatusQueued, fmt.Sprintf("proxy country fallback applied for %s", task.Proxy.Geo))
+		q.emitEvent(task.ID, models.TaskStatusQueued, fmt.Sprintf("proxy country fallback applied for %s", reqGeo))
 	}
 	return task, lease, countsAgainstProxyLimit, true
 }
@@ -1024,11 +1194,11 @@ func (q *Queue) releaseExecutionProxySlot(countsAgainstProxyLimit *bool) {
 	q.cond.Broadcast()
 }
 
-func (q *Queue) completeTaskReservation(task models.Task, reservation *proxy.Reservation, runErr error) {
+func (q *Queue) completeTaskReservation(task models.Task, reservation *proxy.Reservation, success bool) {
 	if reservation == nil {
 		return
 	}
-	if completeErr := reservation.Complete(runErr == nil); completeErr != nil {
+	if completeErr := reservation.Complete(success); completeErr != nil {
 		q.emitEvent(task.ID, task.Status, fmt.Sprintf("proxy usage recording failed: %v", completeErr))
 	}
 }
@@ -1339,12 +1509,16 @@ func (q *Queue) failRetryResubmit(ctx context.Context, taskID string, submitErr 
 }
 
 func (q *Queue) emitEvent(taskID string, status models.TaskStatus, errMsg string) {
+	q.emitTaskEvent(models.TaskEvent{
+		TaskID: taskID,
+		Status: status,
+		Error:  errMsg,
+	})
+}
+
+func (q *Queue) emitTaskEvent(ev models.TaskEvent) {
 	if q.onEvent != nil {
-		q.onEvent(models.TaskEvent{
-			TaskID: taskID,
-			Status: status,
-			Error:  errMsg,
-		})
+		q.onEvent(ev)
 	}
 }
 

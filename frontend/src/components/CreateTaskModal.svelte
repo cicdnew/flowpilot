@@ -1,5 +1,6 @@
 <script lang="ts">
   import { CreateTask, ListProxyRoutingPresets } from '../../wailsjs/go/main/App';
+  import BrowserProfileSelect from './BrowserProfileSelect.svelte';
   import { main } from '../../wailsjs/go/models';
   import type { TaskStep, ProxyConfig, TaskLoggingPolicy, ProxyRoutingFallback, ProxyRoutingPreset } from '../lib/types';
   import { ensureStepActionStateLoaded, getStepActionOptions, stepActionState } from '../lib/step-actions';
@@ -17,6 +18,10 @@
   let proxyPassword = '';
   let proxyGeo = '';
   let useRandomCountryProxy = false;
+  let proxyUnique = false;
+  let isolatedBrowser = true;
+  let browserProfileId = '';
+  let skipHistorySeed = false;
   let proxyFallback: ProxyRoutingFallback = 'strict';
   let routingPresets: ProxyRoutingPreset[] = [];
   let selectedPresetId = '';
@@ -65,7 +70,7 @@
 
     const trimmedProxyServer = proxyServer.trim();
     const normalizedProxyGeo = proxyGeo.trim().toUpperCase();
-    const proxyConfig: ProxyConfig = useRandomCountryProxy
+    const proxyConfig: ProxyConfig = (useRandomCountryProxy || proxyUnique)
       ? {
           server: '',
           protocol: '',
@@ -73,6 +78,7 @@
           password: '',
           geo: normalizedProxyGeo,
           fallback: proxyFallback,
+          unique: proxyUnique,
         }
       : trimmedProxyServer
         ? {
@@ -111,7 +117,7 @@
 
     try {
       errorMessage = '';
-      await CreateTask(main.CreateTaskParams.createFrom({ Name: name, URL: url, Steps: taskSteps, ProxyConfig: proxyConfig, Priority: priority, AutoStart: autoStart, Tags: tags, Timeout: taskTimeout, LoggingPolicy: loggingPolicy }));
+      await CreateTask(main.CreateTaskParams.createFrom({ Name: name, URL: url, Steps: taskSteps, ProxyConfig: proxyConfig, Priority: priority, AutoStart: autoStart, Tags: tags, Timeout: taskTimeout, LoggingPolicy: loggingPolicy, IsolatedBrowser: isolatedBrowser || proxyUnique, BrowserProfileID: browserProfileId, SkipHistorySeed: skipHistorySeed }));
       dispatch('created');
       dispatch('close');
     } catch (err: any) {
@@ -203,11 +209,22 @@
           </select>
         </div>
       {/if}
-      <label class="checkbox">
-        <input type="checkbox" bind:checked={useRandomCountryProxy} />
-        Random healthy proxy by country
-      </label>
+      <div class="form-row">
+        <label class="checkbox">
+          <input type="checkbox" bind:checked={isolatedBrowser} />
+          Isolated Chrome OS process
+        </label>
+        <label class="checkbox">
+          <input type="checkbox" bind:checked={proxyUnique} />
+          Require unique proxy from pool
+        </label>
+        <label class="checkbox">
+          <input type="checkbox" bind:checked={useRandomCountryProxy} />
+          Random healthy proxy by country
+        </label>
+      </div>
       <div class="hint" style="margin-bottom:8px;">If enabled, leave server credentials unused and FlowPilot will randomly choose a healthy proxy from the selected country code, optionally falling back if that country pool is exhausted.</div>
+      <BrowserProfileSelect bind:browserProfileId bind:skipHistorySeed disabled={submitting} />
       <div class="form-group">
         <label for="proxy-fallback">Fallback</label>
         <select id="proxy-fallback" bind:value={proxyFallback}>

@@ -24,6 +24,14 @@ export interface ObservabilityView {
   health: string;
   queue: Record<string, number>;
   pool: { totalBrowsers: number; maxBrowsers: number; activeTabs: number; idleBrowsers: number };
+  proxyPools: {
+    pools: number;
+    totalBrowsers: number;
+    maxBrowsers: number;
+    activeTabs: number;
+    idleBrowsers: number;
+    isolatedBrowsers: number;
+  };
   plugins: { loaded: number; running: number; restarts: number; errors: number };
   steps: StepStat[];
   slowSteps: SlowStepEntry[];
@@ -50,6 +58,14 @@ export function normalizeObservability(raw: unknown): ObservabilityView {
       maxBrowsers: num(src.browserPool?.maxBrowsers),
       activeTabs: num(src.browserPool?.activeTabs),
       idleBrowsers: num(src.browserPool?.idleBrowsers),
+    },
+    proxyPools: {
+      pools: num(src.proxyPools?.pools),
+      totalBrowsers: num(src.proxyPools?.totalBrowsers),
+      maxBrowsers: num(src.proxyPools?.maxBrowsers),
+      activeTabs: num(src.proxyPools?.activeTabs),
+      idleBrowsers: num(src.proxyPools?.idleBrowsers),
+      isolatedBrowsers: num(src.proxyPools?.isolatedBrowsers),
     },
     plugins: {
       loaded: plugins.length,

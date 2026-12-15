@@ -1,7 +1,5 @@
 build/bin
 /flowpilot
-/flowpilot-agent
-/flowpilot-copilot
 node_modules
 frontend/dist
 *.db

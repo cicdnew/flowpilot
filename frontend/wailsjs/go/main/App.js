@@ -10,8 +10,24 @@ export function AddProxyWithRateLimit(arg1, arg2, arg3, arg4, arg5, arg6) {
   return window['go']['main']['App']['AddProxyWithRateLimit'](arg1, arg2, arg3, arg4, arg5, arg6);
 }
 
+export function BulkAddProxies(arg1) {
+  return window['go']['main']['App']['BulkAddProxies'](arg1);
+}
+
 export function CancelTask(arg1) {
   return window['go']['main']['App']['CancelTask'](arg1);
+}
+
+export function CheckProxiesHealth() {
+  return window['go']['main']['App']['CheckProxiesHealth']();
+}
+
+export function CheckProxyHealth(arg1) {
+  return window['go']['main']['App']['CheckProxyHealth'](arg1);
+}
+
+export function ClearBrowserHistory(arg1) {
+  return window['go']['main']['App']['ClearBrowserHistory'](arg1);
 }
 
 export function ClearLogs() {
@@ -32,6 +48,14 @@ export function CreateBatch(arg1, arg2) {
 
 export function CreateBatchFromFlow(arg1) {
   return window['go']['main']['App']['CreateBatchFromFlow'](arg1);
+}
+
+export function CreateBatchWithOptions(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['CreateBatchWithOptions'](arg1, arg2, arg3, arg4);
+}
+
+export function CreateBrowserProfile(arg1) {
+  return window['go']['main']['App']['CreateBrowserProfile'](arg1);
 }
 
 export function CreateProxyRoutingPreset(arg1, arg2, arg3, arg4) {
@@ -66,6 +90,14 @@ export function DeleteAlertRule(arg1) {
   return window['go']['main']['App']['DeleteAlertRule'](arg1);
 }
 
+export function DeleteBrowserHistoryEntry(arg1, arg2) {
+  return window['go']['main']['App']['DeleteBrowserHistoryEntry'](arg1, arg2);
+}
+
+export function DeleteBrowserProfile(arg1) {
+  return window['go']['main']['App']['DeleteBrowserProfile'](arg1);
+}
+
 export function DeleteCaptchaConfig(arg1) {
   return window['go']['main']['App']['DeleteCaptchaConfig'](arg1);
 }
@@ -96,6 +128,14 @@ export function DeleteVisualBaseline(arg1) {
 
 export function ExportBatchLogs(arg1) {
   return window['go']['main']['App']['ExportBatchLogs'](arg1);
+}
+
+export function ExportBrowserHistory(arg1, arg2, arg3) {
+  return window['go']['main']['App']['ExportBrowserHistory'](arg1, arg2, arg3);
+}
+
+export function ExportBrowserHistoryDialog(arg1, arg2) {
+  return window['go']['main']['App']['ExportBrowserHistoryDialog'](arg1, arg2);
 }
 
 export function ExportFlow(arg1) {
@@ -134,6 +174,14 @@ export function GetBatchProgress(arg1) {
   return window['go']['main']['App']['GetBatchProgress'](arg1);
 }
 
+export function GetBrowserHistory(arg1, arg2, arg3) {
+  return window['go']['main']['App']['GetBrowserHistory'](arg1, arg2, arg3);
+}
+
+export function GetBrowserProfileSeedConfig() {
+  return window['go']['main']['App']['GetBrowserProfileSeedConfig']();
+}
+
 export function GetCaptchaConfig() {
   return window['go']['main']['App']['GetCaptchaConfig']();
 }
@@ -160,6 +208,10 @@ export function GetLogsByLevel(arg1, arg2) {
 
 export function GetLogsByTaskID(arg1, arg2) {
   return window['go']['main']['App']['GetLogsByTaskID'](arg1, arg2);
+}
+
+export function GetManualBrowserStatus() {
+  return window['go']['main']['App']['GetManualBrowserStatus']();
 }
 
 export function GetMonitoringMetrics() {
@@ -194,6 +246,10 @@ export function GetRunningCount() {
   return window['go']['main']['App']['GetRunningCount']();
 }
 
+export function GetRuntimeConfig() {
+  return window['go']['main']['App']['GetRuntimeConfig']();
+}
+
 export function GetSchedule(arg1) {
   return window['go']['main']['App']['GetSchedule'](arg1);
 }
@@ -218,6 +274,14 @@ export function GetVisualDiff(arg1) {
   return window['go']['main']['App']['GetVisualDiff'](arg1);
 }
 
+export function ImportBrowserHistory(arg1, arg2, arg3, arg4, arg5) {
+  return window['go']['main']['App']['ImportBrowserHistory'](arg1, arg2, arg3, arg4, arg5);
+}
+
+export function ImportBrowserHistoryDialog(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['ImportBrowserHistoryDialog'](arg1, arg2, arg3, arg4);
+}
+
 export function ImportFlow(arg1) {
   return window['go']['main']['App']['ImportFlow'](arg1);
 }
@@ -238,6 +302,10 @@ export function IsRecording() {
   return window['go']['main']['App']['IsRecording']();
 }
 
+export function LaunchManualBrowser(arg1) {
+  return window['go']['main']['App']['LaunchManualBrowser'](arg1);
+}
+
 export function ListAlertFirings(arg1, arg2) {
   return window['go']['main']['App']['ListAlertFirings'](arg1, arg2);
 }
@@ -248,6 +316,10 @@ export function ListAlertRules() {
 
 export function ListBatchGroups() {
   return window['go']['main']['App']['ListBatchGroups']();
+}
+
+export function ListBrowserProfiles() {
+  return window['go']['main']['App']['ListBrowserProfiles']();
 }
 
 export function ListCaptchaConfigs() {
@@ -330,6 +402,14 @@ export function PlayRecordedFlow(arg1, arg2, arg3, arg4) {
   return window['go']['main']['App']['PlayRecordedFlow'](arg1, arg2, arg3, arg4);
 }
 
+export function PlayRecordedFlowFull(arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8) {
+  return window['go']['main']['App']['PlayRecordedFlowFull'](arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8);
+}
+
+export function PlayRecordedFlowWithOptions(arg1, arg2, arg3, arg4, arg5, arg6) {
+  return window['go']['main']['App']['PlayRecordedFlowWithOptions'](arg1, arg2, arg3, arg4, arg5, arg6);
+}
+
 export function PurgeOldData(arg1) {
   return window['go']['main']['App']['PurgeOldData'](arg1);
 }
@@ -354,6 +434,10 @@ export function SaveDOMSnapshot(arg1) {
   return window['go']['main']['App']['SaveDOMSnapshot'](arg1);
 }
 
+export function SetDefaultBrowserProfile(arg1) {
+  return window['go']['main']['App']['SetDefaultBrowserProfile'](arg1);
+}
+
 export function StartAllPending() {
   return window['go']['main']['App']['StartAllPending']();
 }
@@ -364,6 +448,10 @@ export function StartRecording(arg1) {
 
 export function StartTask(arg1) {
   return window['go']['main']['App']['StartTask'](arg1);
+}
+
+export function StopManualBrowser() {
+  return window['go']['main']['App']['StopManualBrowser']();
 }
 
 export function StopRecording() {
@@ -386,8 +474,16 @@ export function UpdateAlertRule(arg1) {
   return window['go']['main']['App']['UpdateAlertRule'](arg1);
 }
 
+export function UpdateBrowserProfileSeedConfig(arg1) {
+  return window['go']['main']['App']['UpdateBrowserProfileSeedConfig'](arg1);
+}
+
 export function UpdateRecordedFlow(arg1) {
   return window['go']['main']['App']['UpdateRecordedFlow'](arg1);
+}
+
+export function UpdateRuntimeConfig(arg1) {
+  return window['go']['main']['App']['UpdateRuntimeConfig'](arg1);
 }
 
 export function UpdateSchedule(arg1, arg2, arg3) {
@@ -396,4 +492,8 @@ export function UpdateSchedule(arg1, arg2, arg3) {
 
 export function UpdateTask(arg1, arg2, arg3) {
   return window['go']['main']['App']['UpdateTask'](arg1, arg2, arg3);
+}
+
+export function WaitForBatch(arg1, arg2) {
+  return window['go']['main']['App']['WaitForBatch'](arg1, arg2);
 }

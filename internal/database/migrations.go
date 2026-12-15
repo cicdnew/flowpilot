@@ -77,6 +77,96 @@ func (db *DB) applyNamedMigrations(ctx context.Context) error {
 				return err
 			},
 		},
+		{
+			name:   "tasks.proxy_fallback",
+			table:  "tasks",
+			column: "proxy_fallback",
+			up: func(tx *sql.Tx) error {
+				_, err := tx.Exec(`ALTER TABLE tasks ADD COLUMN proxy_fallback TEXT DEFAULT ''`)
+				return err
+			},
+		},
+		{
+			name:   "tasks.proxy_unique",
+			table:  "tasks",
+			column: "proxy_unique",
+			up: func(tx *sql.Tx) error {
+				_, err := tx.Exec(`ALTER TABLE tasks ADD COLUMN proxy_unique INTEGER DEFAULT 0`)
+				return err
+			},
+		},
+		{
+			name:   "tasks.isolated_browser",
+			table:  "tasks",
+			column: "isolated_browser",
+			up: func(tx *sql.Tx) error {
+				_, err := tx.Exec(`ALTER TABLE tasks ADD COLUMN isolated_browser INTEGER DEFAULT 0`)
+				return err
+			},
+		},
+		{
+			name:   "tasks.assigned_proxy",
+			table:  "tasks",
+			column: "assigned_proxy",
+			up: func(tx *sql.Tx) error {
+				_, err := tx.Exec(`ALTER TABLE tasks ADD COLUMN assigned_proxy TEXT DEFAULT ''`)
+				return err
+			},
+		},
+		{
+			name:   "tasks.assigned_proxy_geo",
+			table:  "tasks",
+			column: "assigned_proxy_geo",
+			up: func(tx *sql.Tx) error {
+				_, err := tx.Exec(`ALTER TABLE tasks ADD COLUMN assigned_proxy_geo TEXT DEFAULT ''`)
+				return err
+			},
+		},
+		{
+			name:   "tasks.browser_pid",
+			table:  "tasks",
+			column: "browser_pid",
+			up: func(tx *sql.Tx) error {
+				_, err := tx.Exec(`ALTER TABLE tasks ADD COLUMN browser_pid INTEGER DEFAULT 0`)
+				return err
+			},
+		},
+		{
+			name:   "schedules.proxy_fallback",
+			table:  "schedules",
+			column: "proxy_fallback",
+			up: func(tx *sql.Tx) error {
+				_, err := tx.Exec(`ALTER TABLE schedules ADD COLUMN proxy_fallback TEXT DEFAULT ''`)
+				return err
+			},
+		},
+		{
+			name:   "schedules.proxy_unique",
+			table:  "schedules",
+			column: "proxy_unique",
+			up: func(tx *sql.Tx) error {
+				_, err := tx.Exec(`ALTER TABLE schedules ADD COLUMN proxy_unique INTEGER DEFAULT 0`)
+				return err
+			},
+		},
+		{
+			name:   "tasks.browser_profile_id",
+			table:  "tasks",
+			column: "browser_profile_id",
+			up: func(tx *sql.Tx) error {
+				_, err := tx.Exec(`ALTER TABLE tasks ADD COLUMN browser_profile_id TEXT DEFAULT ''`)
+				return err
+			},
+		},
+		{
+			name:   "tasks.skip_history_seed",
+			table:  "tasks",
+			column: "skip_history_seed",
+			up: func(tx *sql.Tx) error {
+				_, err := tx.Exec(`ALTER TABLE tasks ADD COLUMN skip_history_seed INTEGER DEFAULT 0`)
+				return err
+			},
+		},
 	}
 
 	for _, m := range migrations {

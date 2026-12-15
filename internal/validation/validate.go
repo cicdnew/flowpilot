@@ -393,5 +393,59 @@ func ValidateBatchInput(input models.AdvancedBatchInput) error {
 	if err := ValidateTags(input.Tags); err != nil {
 		return fmt.Errorf("batch input: %w", err)
 	}
+	if err := ValidateProxyConfig(input.Proxy); err != nil {
+		return fmt.Errorf("batch input: %w", err)
+	}
+	if input.ProxyFallback != "" {
+		if err := validateProxyFallback(models.ProxyRoutingFallback(input.ProxyFallback)); err != nil {
+			return fmt.Errorf("batch input: %w", err)
+		}
+	}
+	for i, p := range input.Proxies {
+		if err := ValidateProxyConfig(p); err != nil {
+			return fmt.Errorf("batch input proxy %d: %w", i, err)
+		}
+	}
+	if err := ValidateTimeout(input.Timeout); err != nil {
+		return fmt.Errorf("batch input: %w", err)
+	}
+	if err := ValidateTaskLoggingPolicy(input.LoggingPolicy); err != nil {
+		return fmt.Errorf("batch input: %w", err)
+	}
+	if strings.TrimSpace(input.BrowserProfileID) != "" {
+		if err := ValidateBrowserProfileID(input.BrowserProfileID); err != nil {
+			return fmt.Errorf("batch input: %w", err)
+		}
+	}
 	return nil
+}
+
+// ValidateBrowserProfileID verifies a browser profile identifier is safe and bounded.
+func ValidateBrowserProfileID(id string) error {
+	trimmed := strings.TrimSpace(id)
+	if trimmed == "" || len(trimmed) > 64 {
+		return fmt.Errorf("profile id must be 1-64 characters")
+	}
+	for _, r := range trimmed {
+		isAlphaNum := (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9')
+		if !isAlphaNum && r != '-' && r != '_' {
+			return fmt.Errorf("profile id contains invalid character %q", r)
+		}
+	}
+	return nil
+}
+
+// ValidateHistoryImportMode verifies the history import conflict policy.
+func ValidateHistoryImportMode(mode string) error {
+	switch models.BrowserHistoryImportMode(strings.TrimSpace(mode)) {
+	case "", models.HistoryImportMerge, models.HistoryImportReplace:
+		return nil
+	default:
+		return fmt.Errorf("import mode must be merge or replace")
+	}
+}
+
+// ValidateHistoryURL checks that an imported URL uses http or https safely.
+func ValidateHistoryURL(rawURL string) error {
+	return ValidateTaskURL(rawURL)
 }

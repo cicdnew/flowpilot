@@ -3,12 +3,14 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
 
+	"flowpilot/internal/models"
 	"flowpilot/internal/monitoring"
 	"flowpilot/internal/plugin"
 )
@@ -61,9 +63,79 @@ func TestObservabilitySnapshotAndEndpoints(t *testing.T) {
 		`flowpilot_step_slow_total{action="click"} 1`,
 		"flowpilot_plugins_loaded 1",
 		"flowpilot_persistence_backpressure_total 0",
+		"flowpilot_isolated_browsers_active 0",
 	} {
 		if !strings.Contains(string(body), want) {
 			t.Errorf("/metrics missing %q", want)
+		}
+	}
+}
+
+func TestAppRuntimeConfigBulkProxiesAndBatchIsolation(t *testing.T) {
+	app := setupTestApp(t)
+	cfg := RuntimeConfig{
+		QueueConcurrency:      20,
+		ProxyConcurrency:      20,
+		BrowserPoolSize:       20,
+		BrowserMaxTabs:        1,
+		ProcessPerTask:        true,
+		UniqueProxyPerProcess: true,
+	}
+	updated, err := app.UpdateRuntimeConfig(cfg)
+	if err != nil {
+		t.Fatalf("UpdateRuntimeConfig: %v", err)
+	}
+	if updated != cfg {
+		t.Fatalf("UpdateRuntimeConfig = %+v, want %+v", updated, cfg)
+	}
+	if got := app.GetRuntimeConfig(); got != cfg {
+		t.Fatalf("GetRuntimeConfig = %+v, want %+v", got, cfg)
+	}
+
+	bulk := make([]BulkProxyInput, 0, 20)
+	for i := 0; i < 20; i++ {
+		bulk = append(bulk, BulkProxyInput{
+			Server:   fmt.Sprintf("127.0.0.1:%d", 32001+i),
+			Protocol: "http",
+			Username: "u1",
+			Password: "secret",
+			Geo:      "US",
+		})
+	}
+	createdProxies, err := app.BulkAddProxies(bulk)
+	if err != nil {
+		t.Fatalf("BulkAddProxies: %v", err)
+	}
+	if len(createdProxies) != 20 {
+		t.Fatalf("BulkAddProxies count = %d, want 20", len(createdProxies))
+	}
+	if createdProxies[0].Password == "secret" {
+		t.Fatal("expected BulkAddProxies to mask credentials in response")
+	}
+
+	inputs := make([]models.BatchTaskInput, 0, 20)
+	for i := 0; i < 20; i++ {
+		inputs = append(inputs, models.BatchTaskInput{
+			Name:     "Batch Task",
+			URL:      "https://example.com",
+			Steps:    validSteps(),
+			Priority: 5,
+		})
+	}
+	group, err := app.CreateBatchWithOptions(inputs, false, true, true)
+	if err != nil {
+		t.Fatalf("CreateBatchWithOptions: %v", err)
+	}
+	tasks, err := app.ListTasksByBatch(group.ID)
+	if err != nil {
+		t.Fatalf("ListTasksByBatch: %v", err)
+	}
+	if len(tasks) != 20 {
+		t.Fatalf("batch task count = %d, want 20", len(tasks))
+	}
+	for i, tk := range tasks {
+		if !tk.Proxy.Unique || !tk.IsolatedBrowser {
+			t.Fatalf("task %d missing unique/isolated flags: proxy=%+v isolated=%v", i, tk.Proxy, tk.IsolatedBrowser)
 		}
 	}
 }

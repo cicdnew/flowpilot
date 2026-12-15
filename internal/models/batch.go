@@ -11,17 +11,22 @@ const MaxBatchSize = 10000
 // AdvancedBatchInput holds the configuration for creating batch tasks
 // from a recorded flow with shared steps.
 type AdvancedBatchInput struct {
-	FlowID         string             `json:"flowId"`
-	URLs           []string           `json:"urls"`
-	NamingTemplate string             `json:"namingTemplate"` // e.g. "{{index}} - {{domain}}"
-	Priority       int                `json:"priority"`
-	Proxy          ProxyConfig        `json:"proxy"`
-	Tags           []string           `json:"tags,omitempty"`
-	ProxyCountry   string             `json:"proxyCountry,omitempty"`
-	ProxyFallback  string             `json:"proxyFallback,omitempty"`
-	AutoStart      bool               `json:"autoStart"`
-	Timeout        int                `json:"timeout,omitempty"` // total task timeout in seconds, 0 = default
-	LoggingPolicy  *TaskLoggingPolicy `json:"loggingPolicy,omitempty"`
+	FlowID             string             `json:"flowId"`
+	URLs               []string           `json:"urls"`
+	NamingTemplate     string             `json:"namingTemplate"` // e.g. "{{index}} - {{domain}}"
+	Priority           int                `json:"priority"`
+	Proxy              ProxyConfig        `json:"proxy"`
+	Proxies            []ProxyConfig      `json:"proxies,omitempty"`
+	Tags               []string           `json:"tags,omitempty"`
+	ProxyCountry       string             `json:"proxyCountry,omitempty"`
+	ProxyFallback      string             `json:"proxyFallback,omitempty"`
+	UniqueProxyPerTask bool               `json:"uniqueProxyPerTask,omitempty"`
+	IsolatedProcess    bool               `json:"isolatedProcess,omitempty"`
+	BrowserProfileID   string             `json:"browserProfileId,omitempty"`
+	SkipHistorySeed    bool               `json:"skipHistorySeed,omitempty"`
+	AutoStart          bool               `json:"autoStart"`
+	Timeout            int                `json:"timeout,omitempty"` // total task timeout in seconds, 0 = default
+	LoggingPolicy      *TaskLoggingPolicy `json:"loggingPolicy,omitempty"`
 }
 
 // BatchGroup tracks a group of tasks created together from one batch operation.

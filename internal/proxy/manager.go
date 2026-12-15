@@ -21,6 +21,7 @@ import (
 // Manager handles proxy pool selection, rotation, and health checks.
 var ErrNoHealthyProxies = errors.New("no healthy proxies available")
 var ErrProxyRateLimited = errors.New("all matching proxies are currently rate limited")
+var ErrProxyInUse = errors.New("all matching proxies are currently exclusively leased by active browser processes")
 
 type Reservation struct {
 	manager *Manager
@@ -140,6 +141,70 @@ func (m *Manager) UpdateHealthCheckConfig(intervalSeconds int, url string) {
 	}
 }
 
+func (m *Manager) SetConfig(cfg models.ProxyPoolConfig) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if cfg.Strategy != "" {
+		m.config.Strategy = cfg.Strategy
+	}
+	if cfg.HealthCheckInterval > 0 {
+		m.config.HealthCheckInterval = cfg.HealthCheckInterval
+	}
+	if cfg.MaxFailures > 0 {
+		m.config.MaxFailures = cfg.MaxFailures
+	}
+	if cfg.HealthCheckURL != "" {
+		m.config.HealthCheckURL = cfg.HealthCheckURL
+	}
+}
+
+func (m *Manager) GetConfig() models.ProxyPoolConfig {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.config
+}
+
+func (m *Manager) healthCheckURL() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.config.HealthCheckURL
+}
+
+func (m *Manager) ActiveReservationCounts() map[string]int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	counts := make(map[string]int, len(m.activeReservations))
+	for id, count := range m.activeReservations {
+		if count > 0 {
+			counts[id] = count
+		}
+	}
+	return counts
+}
+
+func (m *Manager) CheckAllProxies(ctx context.Context) error {
+	proxies, err := m.db.ListProxies(ctx)
+	if err != nil {
+		return fmt.Errorf("list proxies for health check: %w", err)
+	}
+	m.checkProxyBatch(ctx, proxies)
+	return nil
+}
+
+func (m *Manager) CheckProxyByID(ctx context.Context, proxyID string) error {
+	proxies, err := m.db.ListProxies(ctx)
+	if err != nil {
+		return fmt.Errorf("list proxies for health check: %w", err)
+	}
+	for _, p := range proxies {
+		if p.ID == proxyID {
+			m.checkProxy(ctx, p)
+			return nil
+		}
+	}
+	return fmt.Errorf("proxy %s not found", proxyID)
+}
+
 // SelectProxy picks a proxy based on the configured rotation strategy.
 // If geo is specified, only proxies in that geo are considered.
 func (m *Manager) SelectProxy(ctx context.Context, geo string) (*models.Proxy, error) {
@@ -212,39 +277,124 @@ func (m *Manager) ReserveProxy(ctx context.Context, geo string) (*Reservation, e
 }
 
 func (m *Manager) ReserveProxyWithFallback(ctx context.Context, geo string, fallback models.ProxyRoutingFallback) (*Reservation, bool, bool, error) {
-	filtered, fallbackUsed, direct, err := m.availableProxies(ctx, geo, fallback)
+	return m.reserveProxyWithOptions(ctx, geo, fallback, false)
+}
+
+func (m *Manager) ReserveUniqueProxyWithFallback(ctx context.Context, geo string, fallback models.ProxyRoutingFallback) (*Reservation, bool, bool, error) {
+	return m.reserveProxyWithOptions(ctx, geo, fallback, true)
+}
+
+func (m *Manager) reserveProxyWithOptions(ctx context.Context, geo string, fallback models.ProxyRoutingFallback, exclusive bool) (*Reservation, bool, bool, error) {
+	filtered, fallbackUsed, direct, err := m.filterHealthyByGeo(ctx, geo, fallback)
 	if err != nil || direct {
 		return nil, fallbackUsed, direct, err
 	}
-	if fallbackUsed {
-		m.recordFallback(geo)
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	rateAvailable, wait := m.filterRateAvailableLocked(filtered, m.now())
+	if len(rateAvailable) == 0 {
+		return nil, fallbackUsed, false, fmt.Errorf("%w (geo=%s, retry_after=%s)", ErrProxyRateLimited, geo, wait)
 	}
 
-	selected := m.selectWithReservations(filtered, strings.TrimSpace(geo) != "")
-	m.mu.Lock()
+	candidates, err := m.selectCandidatesLocked(rateAvailable, geo, exclusive)
+	if err != nil {
+		return nil, fallbackUsed, false, err
+	}
+
+	selected := m.pickCandidateLocked(candidates, strings.TrimSpace(geo) != "")
 	m.activeReservations[selected.ID]++
 	m.recordSelectionLocked(selected)
-	m.mu.Unlock()
+	if fallbackUsed {
+		m.countryFallbackCount[normalizeCountry(geo)]++
+	}
 
 	return &Reservation{manager: m, proxy: selected}, fallbackUsed, false, nil
 }
 
+func (m *Manager) selectCandidatesLocked(proxies []models.Proxy, geo string, exclusive bool) ([]models.Proxy, error) {
+	if exclusive {
+		unreserved := make([]models.Proxy, 0, len(proxies))
+		for _, p := range proxies {
+			if m.activeReservations[p.ID] == 0 {
+				unreserved = append(unreserved, p)
+			}
+		}
+		if len(unreserved) == 0 {
+			return nil, fmt.Errorf("%w (geo=%s)", ErrProxyInUse, geo)
+		}
+		return unreserved, nil
+	}
+	minReserved := math.MaxInt
+	candidates := make([]models.Proxy, 0, len(proxies))
+	for _, p := range proxies {
+		reserved := m.activeReservations[p.ID]
+		if reserved < minReserved {
+			minReserved = reserved
+			candidates = candidates[:0]
+			candidates = append(candidates, p)
+		} else if reserved == minReserved {
+			candidates = append(candidates, p)
+		}
+	}
+	return candidates, nil
+}
+
+func (m *Manager) pickCandidateLocked(candidates []models.Proxy, randomWithinPool bool) models.Proxy {
+	if randomWithinPool {
+		return m.selectRandom(candidates)
+	}
+	switch m.config.Strategy {
+	case models.RotationRoundRobin:
+		idx := m.rrIndex % len(candidates)
+		m.rrIndex++
+		return candidates[idx]
+	case models.RotationRandom:
+		return m.selectRandom(candidates)
+	case models.RotationLeastUsed:
+		return m.selectLeastUsed(candidates)
+	case models.RotationLowestLatency:
+		return m.selectLowestLatency(candidates)
+	default:
+		idx := m.rrIndex % len(candidates)
+		m.rrIndex++
+		return candidates[idx]
+	}
+}
+
 func (m *Manager) HasAvailableProxy(ctx context.Context, geo string, fallback models.ProxyRoutingFallback) (bool, time.Duration, error) {
-	filtered, _, direct, err := m.availableProxies(ctx, geo, fallback)
+	return m.HasAvailableProxyWithOptions(ctx, geo, fallback, false)
+}
+
+func (m *Manager) HasAvailableProxyWithOptions(ctx context.Context, geo string, fallback models.ProxyRoutingFallback, exclusive bool) (bool, time.Duration, error) {
+	filtered, _, direct, err := m.filterHealthyByGeo(ctx, geo, fallback)
 	if direct {
 		return true, 0, nil
 	}
 	if err != nil {
-		if errors.Is(err, ErrProxyRateLimited) {
-			_, wait := m.rateLimitStatus(filtered)
-			return false, wait, nil
-		}
 		return false, 0, err
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	rateAvailable, wait := m.filterRateAvailableLocked(filtered, m.now())
+	if len(rateAvailable) == 0 {
+		return false, wait, nil
+	}
+	if exclusive {
+		for _, p := range rateAvailable {
+			if m.activeReservations[p.ID] == 0 {
+				return true, 0, nil
+			}
+		}
+		return false, 150 * time.Millisecond, nil
 	}
 	return true, 0, nil
 }
 
-func (m *Manager) availableProxies(ctx context.Context, geo string, fallback models.ProxyRoutingFallback) ([]models.Proxy, bool, bool, error) {
+func (m *Manager) filterHealthyByGeo(ctx context.Context, geo string, fallback models.ProxyRoutingFallback) ([]models.Proxy, bool, bool, error) {
 	proxies, err := m.db.ListHealthyProxies(ctx)
 	if err != nil {
 		return nil, false, false, fmt.Errorf("list healthy proxies: %w", err)
@@ -266,17 +416,16 @@ func (m *Manager) availableProxies(ctx context.Context, geo string, fallback mod
 	if len(filtered) == 0 {
 		return nil, false, false, fmt.Errorf("%w (geo=%s)", ErrNoHealthyProxies, geo)
 	}
-	available, wait := m.rateLimitStatus(filtered)
-	if len(available) == 0 {
-		return filtered, fallbackUsed, false, fmt.Errorf("%w (geo=%s, retry_after=%s)", ErrProxyRateLimited, geo, wait)
-	}
-	return available, fallbackUsed, false, nil
+	return filtered, fallbackUsed, false, nil
 }
 
 func (m *Manager) rateLimitStatus(proxies []models.Proxy) ([]models.Proxy, time.Duration) {
-	now := m.now()
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.filterRateAvailableLocked(proxies, m.now())
+}
+
+func (m *Manager) filterRateAvailableLocked(proxies []models.Proxy, now time.Time) ([]models.Proxy, time.Duration) {
 	available := make([]models.Proxy, 0, len(proxies))
 	var minWait time.Duration
 	for _, p := range proxies {
@@ -424,39 +573,6 @@ func (m *Manager) CountryStats(proxies []models.Proxy, activeLocalEndpoints map[
 	return stats
 }
 
-func (m *Manager) selectWithReservations(proxies []models.Proxy, randomWithinPool bool) models.Proxy {
-	m.mu.Lock()
-	minReserved := math.MaxInt
-	candidates := make([]models.Proxy, 0, len(proxies))
-	for _, p := range proxies {
-		reserved := m.activeReservations[p.ID]
-		if reserved < minReserved {
-			minReserved = reserved
-			candidates = candidates[:0]
-			candidates = append(candidates, p)
-		} else if reserved == minReserved {
-			candidates = append(candidates, p)
-		}
-	}
-	m.mu.Unlock()
-
-	if randomWithinPool {
-		return m.selectRandom(candidates)
-	}
-	switch m.config.Strategy {
-	case models.RotationRoundRobin:
-		return m.selectRoundRobin(candidates)
-	case models.RotationRandom:
-		return m.selectRandom(candidates)
-	case models.RotationLeastUsed:
-		return m.selectLeastUsed(candidates)
-	case models.RotationLowestLatency:
-		return m.selectLowestLatency(candidates)
-	default:
-		return m.selectRoundRobin(candidates)
-	}
-}
-
 func (m *Manager) selectRandom(proxies []models.Proxy) models.Proxy {
 	idx := rand.Intn(len(proxies))
 	return proxies[idx]
@@ -490,12 +606,18 @@ func (m *Manager) checkAll(ctx context.Context) {
 		log.Printf("health check: list proxies: %v", err)
 		return
 	}
+	m.checkProxyBatch(ctx, proxies)
+}
 
+func (m *Manager) checkProxyBatch(ctx context.Context, proxies []models.Proxy) {
 	var wg sync.WaitGroup
+	sem := make(chan struct{}, 20)
 	for _, p := range proxies {
 		wg.Add(1)
 		go func(px models.Proxy) {
 			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
 			m.checkProxy(ctx, px)
 		}(p)
 	}
@@ -536,7 +658,7 @@ func (m *Manager) checkProxy(ctx context.Context, proxy models.Proxy) {
 	defer transport.CloseIdleConnections()
 
 	start := time.Now()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, m.config.HealthCheckURL, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, m.healthCheckURL(), nil)
 	if err != nil {
 		writeCtx, cancel := m.dbWriteContext(dbCtx)
 		dbErr := m.db.UpdateProxyHealth(writeCtx, proxy.ID, models.ProxyStatusUnhealthy, 0)

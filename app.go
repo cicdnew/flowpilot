@@ -30,33 +30,52 @@ import (
 )
 
 type AppConfig struct {
-	QueueConcurrency    int
-	ProxyConcurrency    int
-	BrowserPoolSize     int
-	BrowserMaxTabs      int
-	RetentionDays       int
-	HealthCheckInterval int
-	MaxProxyFailures    int
-	HealthCheckURL      string
-	CaptureStepLogs     bool
-	CaptureNetworkLogs  bool
-	CaptureScreenshots  bool
-	MaxExecutionLogs    int
-	RetryBackoffBaseMs  int
-	LogSlogLevel        string
-	MetricsAddr         string
+	QueueConcurrency      int
+	ProxyConcurrency      int
+	BrowserPoolSize       int
+	BrowserMaxTabs        int
+	ProcessPerTask        bool
+	UniqueProxyPerProcess bool
+	SeedIsolatedHistory   bool
+	SeedFullProfile       bool
+	DefaultBrowserProfile string
+	RetentionDays         int
+	HealthCheckInterval   int
+	MaxProxyFailures      int
+	HealthCheckURL        string
+	CaptureStepLogs       bool
+	CaptureNetworkLogs    bool
+	CaptureScreenshots    bool
+	MaxExecutionLogs      int
+	RetryBackoffBaseMs    int
+	LogSlogLevel          string
+	MetricsAddr           string
+}
+
+type RuntimeConfig struct {
+	QueueConcurrency      int  `json:"queueConcurrency"`
+	ProxyConcurrency      int  `json:"proxyConcurrency"`
+	BrowserPoolSize       int  `json:"browserPoolSize"`
+	BrowserMaxTabs        int  `json:"browserMaxTabs"`
+	ProcessPerTask        bool `json:"processPerTask"`
+	UniqueProxyPerProcess bool `json:"uniqueProxyPerProcess"`
 }
 
 func DefaultAppConfig() AppConfig {
 	return AppConfig{
-		QueueConcurrency:    200,
-		ProxyConcurrency:    80,
-		BrowserPoolSize:     100,
-		BrowserMaxTabs:      20,
-		RetentionDays:       90,
-		HealthCheckInterval: 30,
-		MaxProxyFailures:    2,
-		HealthCheckURL:      "http://chhotu-bin.infy.uk",
+		QueueConcurrency:      200,
+		ProxyConcurrency:      80,
+		BrowserPoolSize:       100,
+		BrowserMaxTabs:        1,
+		ProcessPerTask:        true,
+		UniqueProxyPerProcess: false,
+		SeedIsolatedHistory:   true,
+		SeedFullProfile:       false,
+		DefaultBrowserProfile: "default",
+		RetentionDays:         90,
+		HealthCheckInterval:   30,
+		MaxProxyFailures:      2,
+		HealthCheckURL:        "http://chhotu-bin.infy.uk",
 
 		CaptureStepLogs:    true,
 		CaptureNetworkLogs: false,
@@ -76,6 +95,8 @@ type App struct {
 	queue             *queue.Queue
 	proxyManager      *proxy.Manager
 	localProxyManager *localproxy.Manager
+	profileStore      *browser.ProfileStore
+	manualBrowser     *browser.ManualBrowserManager
 	scheduler         *scheduler.Scheduler
 	dataDir           string
 	batchEngine       *batch.Engine
@@ -221,6 +242,7 @@ func (a *App) initQueueAndBatch(ctx context.Context) error {
 	})
 	a.queue.SetProxyManager(a.proxyManager)
 	a.queue.SetProxyConcurrencyLimit(a.config.ProxyConcurrency)
+	a.queue.SetUniqueProxyPerProcess(a.config.UniqueProxyPerProcess)
 	a.queue.SetRetryBackoffBaseMs(a.config.RetryBackoffBaseMs)
 
 	if err := a.queue.RecoverStaleTasks(ctx); err != nil {
@@ -287,6 +309,17 @@ func (a *App) initBrowserAndPool(ctx context.Context) error {
 	a.runner = runner
 	a.localProxyManager = localproxy.NewManager(5 * time.Minute)
 	a.runner.SetLocalProxyManager(a.localProxyManager)
+	profileStore, err := browser.NewProfileStore(a.dataDir)
+	if err != nil {
+		return fmt.Errorf("init browser profile store: %w", err)
+	}
+	if a.config.DefaultBrowserProfile != "" {
+		_ = profileStore.SetDefaultProfile(a.config.DefaultBrowserProfile)
+	}
+	a.profileStore = profileStore
+	a.runner.SetProfileStore(profileStore)
+	a.runner.SetSeedConfig(a.config.SeedIsolatedHistory, a.config.SeedFullProfile)
+	a.manualBrowser = browser.NewManualBrowserManager(profileStore, a.localProxyManager)
 
 	stepLogs := a.config.CaptureStepLogs
 	networkLogs := a.config.CaptureNetworkLogs
@@ -298,6 +331,7 @@ func (a *App) initBrowserAndPool(ctx context.Context) error {
 		MaxExecutionLogs:   a.config.MaxExecutionLogs,
 	})
 
+	a.runner.SetProcessPerTask(a.config.ProcessPerTask)
 	pool := browser.NewBrowserPool(browser.PoolConfig{
 		Size:    a.config.BrowserPoolSize,
 		MaxTabs: a.config.BrowserMaxTabs,
@@ -479,6 +513,79 @@ func (a *App) checkAndReloadConfig(ctx context.Context) {
 	a.applyHealthCheckReload(ctx, old, newCfg)
 }
 
+func (a *App) GetRuntimeConfig() RuntimeConfig {
+	a.configMu.Lock()
+	defer a.configMu.Unlock()
+	return RuntimeConfig{
+		QueueConcurrency:      a.config.QueueConcurrency,
+		ProxyConcurrency:      a.config.ProxyConcurrency,
+		BrowserPoolSize:       a.config.BrowserPoolSize,
+		BrowserMaxTabs:        a.config.BrowserMaxTabs,
+		ProcessPerTask:        a.config.ProcessPerTask,
+		UniqueProxyPerProcess: a.config.UniqueProxyPerProcess,
+	}
+}
+
+func (a *App) UpdateRuntimeConfig(cfg RuntimeConfig) (RuntimeConfig, error) {
+	if err := a.ready(); err != nil {
+		return RuntimeConfig{}, err
+	}
+	if cfg.QueueConcurrency < 1 || cfg.QueueConcurrency > 500 {
+		return RuntimeConfig{}, fmt.Errorf("queueConcurrency must be between 1 and 500")
+	}
+	if cfg.ProxyConcurrency < 1 || cfg.ProxyConcurrency > 500 {
+		return RuntimeConfig{}, fmt.Errorf("proxyConcurrency must be between 1 and 500")
+	}
+	if cfg.BrowserPoolSize < 1 || cfg.BrowserPoolSize > browser.MaxPoolSize {
+		return RuntimeConfig{}, fmt.Errorf("browserPoolSize must be between 1 and %d", browser.MaxPoolSize)
+	}
+	if cfg.BrowserMaxTabs < 1 || cfg.BrowserMaxTabs > 100 {
+		return RuntimeConfig{}, fmt.Errorf("browserMaxTabs must be between 1 and 100")
+	}
+
+	a.configMu.Lock()
+	oldPoolChanged := a.config.BrowserPoolSize != cfg.BrowserPoolSize || a.config.BrowserMaxTabs != cfg.BrowserMaxTabs
+	a.config.QueueConcurrency = cfg.QueueConcurrency
+	a.config.ProxyConcurrency = cfg.ProxyConcurrency
+	a.config.BrowserPoolSize = cfg.BrowserPoolSize
+	a.config.BrowserMaxTabs = cfg.BrowserMaxTabs
+	a.config.ProcessPerTask = cfg.ProcessPerTask
+	a.config.UniqueProxyPerProcess = cfg.UniqueProxyPerProcess
+	configPath := a.configPath
+	fullCopy := a.config
+	a.configMu.Unlock()
+
+	if a.runner != nil {
+		a.runner.SetProcessPerTask(cfg.ProcessPerTask)
+		if oldPoolChanged && a.pool != nil {
+			oldPool := a.pool
+			newPool := browser.NewBrowserPool(browser.PoolConfig{
+				Size:    cfg.BrowserPoolSize,
+				MaxTabs: cfg.BrowserMaxTabs,
+			}, oldPool.Options())
+			a.pool = newPool
+			a.runner.SetPool(newPool)
+			oldPool.Stop()
+		}
+	}
+	if a.queue != nil {
+		a.queue.SetMaxConcurrency(cfg.QueueConcurrency)
+		a.queue.SetProxyConcurrencyLimit(cfg.ProxyConcurrency)
+		a.queue.SetUniqueProxyPerProcess(cfg.UniqueProxyPerProcess)
+	}
+	if configPath != "" {
+		if raw, err := json.MarshalIndent(fullCopy, "", "  "); err == nil {
+			_ = os.WriteFile(configPath, raw, 0o600)
+			if info, statErr := os.Stat(configPath); statErr == nil {
+				a.configMu.Lock()
+				a.configModTime = info.ModTime()
+				a.configMu.Unlock()
+			}
+		}
+	}
+	return a.GetRuntimeConfig(), nil
+}
+
 // applyHealthCheckReload updates the proxy manager health-check config if relevant fields changed.
 func (a *App) applyHealthCheckReload(ctx context.Context, old, newCfg AppConfig) {
 	intervalChanged := newCfg.HealthCheckInterval != 0 && newCfg.HealthCheckInterval != old.HealthCheckInterval
@@ -517,6 +624,9 @@ func (a *App) cleanup() {
 	a.stopMetricsServer(a.ctx)
 	a.mcpHTTP.Close()
 	a.shutdownPlugins()
+	if a.manualBrowser != nil {
+		_ = a.manualBrowser.Stop()
+	}
 	if a.runner != nil {
 		a.runner.StopProxyPools()
 	}

@@ -232,6 +232,7 @@ type ProxyConfig struct {
 	Password string               `json:"password,omitempty"`
 	Geo      string               `json:"geo,omitempty"`
 	Fallback ProxyRoutingFallback `json:"fallback,omitempty"`
+	Unique   bool                 `json:"unique,omitempty"`
 }
 
 type TaskLoggingPolicy struct {
@@ -243,41 +244,50 @@ type TaskLoggingPolicy struct {
 
 // Task represents a single automated browser task.
 type Task struct {
-	ID            string             `json:"id"`
-	Name          string             `json:"name"`
-	URL           string             `json:"url"`
-	Steps         []TaskStep         `json:"steps"`
-	Proxy         ProxyConfig        `json:"proxy"`
-	Priority      TaskPriority       `json:"priority"`
-	Status        TaskStatus         `json:"status"`
-	RetryCount    int                `json:"retryCount"`
-	MaxRetries    int                `json:"maxRetries"`
-	Timeout       int                `json:"timeout,omitempty"` // total task timeout in seconds, 0 = default (5 min)
-	Error         string             `json:"error,omitempty"`
-	Result        *TaskResult        `json:"result,omitempty"`
-	CreatedAt     time.Time          `json:"createdAt"`
-	StartedAt     *time.Time         `json:"startedAt,omitempty"`
-	CompletedAt   *time.Time         `json:"completedAt,omitempty"`
-	Tags          []string           `json:"tags,omitempty"`
-	BatchID       string             `json:"batchId,omitempty"`
-	FlowID        string             `json:"flowId,omitempty"`
-	LoggingPolicy *TaskLoggingPolicy `json:"loggingPolicy,omitempty"`
-	WebhookURL    string             `json:"webhookUrl,omitempty"`
-	WebhookEvents []string           `json:"webhookEvents,omitempty"`
+	ID               string             `json:"id"`
+	Name             string             `json:"name"`
+	URL              string             `json:"url"`
+	Steps            []TaskStep         `json:"steps"`
+	Proxy            ProxyConfig        `json:"proxy"`
+	Priority         TaskPriority       `json:"priority"`
+	Status           TaskStatus         `json:"status"`
+	RetryCount       int                `json:"retryCount"`
+	MaxRetries       int                `json:"maxRetries"`
+	Timeout          int                `json:"timeout,omitempty"` // total task timeout in seconds, 0 = default (5 min)
+	Error            string             `json:"error,omitempty"`
+	Result           *TaskResult        `json:"result,omitempty"`
+	CreatedAt        time.Time          `json:"createdAt"`
+	StartedAt        *time.Time         `json:"startedAt,omitempty"`
+	CompletedAt      *time.Time         `json:"completedAt,omitempty"`
+	Tags             []string           `json:"tags,omitempty"`
+	BatchID          string             `json:"batchId,omitempty"`
+	FlowID           string             `json:"flowId,omitempty"`
+	LoggingPolicy    *TaskLoggingPolicy `json:"loggingPolicy,omitempty"`
+	WebhookURL       string             `json:"webhookUrl,omitempty"`
+	WebhookEvents    []string           `json:"webhookEvents,omitempty"`
+	IsolatedBrowser  bool               `json:"isolatedBrowser,omitempty"`
+	BrowserProfileID string             `json:"browserProfileId,omitempty"`
+	SkipHistorySeed  bool               `json:"skipHistorySeed,omitempty"`
+	AssignedProxy    string             `json:"assignedProxy,omitempty"`
+	AssignedProxyGeo string             `json:"assignedProxyGeo,omitempty"`
+	BrowserPID       int                `json:"browserPid,omitempty"`
 }
 
 // TaskResult holds the output of a completed task.
 type TaskResult struct {
-	TaskID        string            `json:"taskId"`
-	Success       bool              `json:"success"`
-	ExtractedData map[string]string `json:"extractedData,omitempty"`
-	Screenshots   []string          `json:"screenshots,omitempty"` // file paths
-	Logs          []LogEntry        `json:"logs"`
-	StepLogs      []StepLog         `json:"stepLogs,omitempty"`
-	NetworkLogs   []NetworkLog      `json:"networkLogs,omitempty"`
-	Duration      time.Duration     `json:"duration"`
-	Error         string            `json:"error,omitempty"`
-	LogLimit      int               `json:"-"`
+	TaskID           string            `json:"taskId"`
+	Success          bool              `json:"success"`
+	ExtractedData    map[string]string `json:"extractedData,omitempty"`
+	Screenshots      []string          `json:"screenshots,omitempty"` // file paths
+	Logs             []LogEntry        `json:"logs"`
+	StepLogs         []StepLog         `json:"stepLogs,omitempty"`
+	NetworkLogs      []NetworkLog      `json:"networkLogs,omitempty"`
+	Duration         time.Duration     `json:"duration"`
+	Error            string            `json:"error,omitempty"`
+	LogLimit         int               `json:"-"`
+	AssignedProxy    string            `json:"assignedProxy,omitempty"`
+	AssignedProxyGeo string            `json:"assignedProxyGeo,omitempty"`
+	BrowserPID       int               `json:"browserPid,omitempty"`
 }
 
 // LogEntry is a single log message from task execution.
@@ -289,22 +299,27 @@ type LogEntry struct {
 
 // TaskEvent is emitted to the frontend via Wails events.
 type TaskEvent struct {
-	TaskID string     `json:"taskId"`
-	Status TaskStatus `json:"status"`
-	Error  string     `json:"error,omitempty"`
-	Log    *LogEntry  `json:"log,omitempty"`
+	TaskID        string     `json:"taskId"`
+	Status        TaskStatus `json:"status"`
+	Error         string     `json:"error,omitempty"`
+	Log           *LogEntry  `json:"log,omitempty"`
+	AssignedProxy string     `json:"assignedProxy,omitempty"`
+	BrowserPID    int        `json:"browserPid,omitempty"`
 }
 
 // BatchTaskInput holds the input fields for creating a single task in a batch.
 type BatchTaskInput struct {
-	Name          string             `json:"name"`
-	URL           string             `json:"url"`
-	Steps         []TaskStep         `json:"steps"`
-	Proxy         ProxyConfig        `json:"proxy"`
-	Priority      int                `json:"priority"`
-	Timeout       int                `json:"timeout,omitempty"`
-	Tags          []string           `json:"tags,omitempty"`
-	LoggingPolicy *TaskLoggingPolicy `json:"loggingPolicy,omitempty"`
+	Name            string             `json:"name"`
+	URL             string             `json:"url"`
+	Steps           []TaskStep         `json:"steps"`
+	Proxy           ProxyConfig        `json:"proxy"`
+	Priority        int                `json:"priority"`
+	Timeout         int                `json:"timeout,omitempty"`
+	Tags            []string           `json:"tags,omitempty"`
+	LoggingPolicy    *TaskLoggingPolicy `json:"loggingPolicy,omitempty"`
+	IsolatedBrowser  bool               `json:"isolatedBrowser,omitempty"`
+	BrowserProfileID string             `json:"browserProfileId,omitempty"`
+	SkipHistorySeed  bool               `json:"skipHistorySeed,omitempty"`
 }
 
 // PaginatedTasks holds a page of tasks with metadata.

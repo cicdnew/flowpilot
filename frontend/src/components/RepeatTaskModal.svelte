@@ -2,7 +2,8 @@
   import { createEventDispatcher } from 'svelte';
   import { CreateRepeatedTask } from '../../wailsjs/go/main/App';
   import { models } from '../../wailsjs/go/models';
-  import type { TaskStep, ProxyConfig, TaskLoggingPolicy } from '../lib/types';
+  import BrowserProfileSelect from './BrowserProfileSelect.svelte';
+  import type { TaskStep, ProxyConfig, ProxyRoutingFallback, TaskLoggingPolicy } from '../lib/types';
 
   export let visible = false;
 
@@ -22,6 +23,12 @@
   
   let priority = 5;
   let autoStart = true;
+  let isolatedProcess = true;
+  let uniqueProxyPerTask = true;
+  let browserProfileId = '';
+  let skipHistorySeed = false;
+  let proxyCountry = '';
+  let proxyFallback: ProxyRoutingFallback = 'strict';
   let tags = '';
   let timeout = 0;
 
@@ -90,13 +97,15 @@
       };
 
       const tagsArray = tags.split(',').map(t => t.trim()).filter(t => t);
+      const normalizedGeo = proxyCountry.trim().toUpperCase();
       const proxyConfig: ProxyConfig = {
         server: '',
         protocol: 'http',
         username: '',
         password: '',
-        geo: '',
-        fallback: 'strict'
+        geo: normalizedGeo,
+        fallback: proxyFallback,
+        unique: uniqueProxyPerTask,
       };
 
       const loggingPolicy: TaskLoggingPolicy | undefined = undefined;
@@ -107,6 +116,10 @@
         steps,
         repeat: repeatConfig,
         proxy: proxyConfig,
+        uniqueProxyPerTask,
+        isolatedProcess: isolatedProcess || uniqueProxyPerTask,
+        browserProfileId,
+        skipHistorySeed,
         priority,
         autoStart,
         tags: tagsArray,
@@ -250,13 +263,41 @@
         </div>
 
         <div class="form-row">
+          <div class="form-group">
+            <label for="repeatProxyCountry">Proxy Country (blank = any healthy)</label>
+            <input id="repeatProxyCountry" type="text" bind:value={proxyCountry} placeholder="US (optional)" />
+          </div>
+          <div class="form-group">
+            <label for="repeatProxyFallback">Proxy Fallback</label>
+            <select id="repeatProxyFallback" bind:value={proxyFallback}>
+              <option value="strict">Strict</option>
+              <option value="any_healthy">Any Healthy</option>
+              <option value="direct">Direct</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="form-row">
           <div class="form-group checkbox-group">
             <label>
               <input type="checkbox" bind:checked={autoStart} />
               Auto-start tasks
             </label>
           </div>
+          <div class="form-group checkbox-group">
+            <label>
+              <input type="checkbox" bind:checked={isolatedProcess} />
+              1 Chrome process per task
+            </label>
+          </div>
+          <div class="form-group checkbox-group">
+            <label>
+              <input type="checkbox" bind:checked={uniqueProxyPerTask} />
+              1 unique proxy per process
+            </label>
+          </div>
         </div>
+        <BrowserProfileSelect bind:browserProfileId bind:skipHistorySeed disabled={isSubmitting} />
       </div>
 
       {#if errorMessage}

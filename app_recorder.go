@@ -107,6 +107,14 @@ func (a *App) StopRecording() ([]models.RecordedStep, error) {
 }
 
 func (a *App) PlayRecordedFlow(flowID, url string, timeout int, loggingPolicy *models.TaskLoggingPolicy) (*models.Task, error) {
+	return a.PlayRecordedFlowWithOptions(flowID, url, timeout, loggingPolicy, models.ProxyConfig{}, false)
+}
+
+func (a *App) PlayRecordedFlowWithOptions(flowID, url string, timeout int, loggingPolicy *models.TaskLoggingPolicy, proxyCfg models.ProxyConfig, isolatedBrowser bool) (*models.Task, error) {
+	return a.PlayRecordedFlowFull(flowID, url, timeout, loggingPolicy, proxyCfg, isolatedBrowser, "", false)
+}
+
+func (a *App) PlayRecordedFlowFull(flowID, url string, timeout int, loggingPolicy *models.TaskLoggingPolicy, proxyCfg models.ProxyConfig, isolatedBrowser bool, browserProfileID string, skipHistorySeed bool) (*models.Task, error) {
 	if err := a.ready(); err != nil {
 		return nil, err
 	}
@@ -125,18 +133,25 @@ func (a *App) PlayRecordedFlow(flowID, url string, timeout int, loggingPolicy *m
 	if err := validation.ValidateTask(flow.Name, url, steps, models.PriorityNormal, false); err != nil {
 		return nil, fmt.Errorf("play flow: %w", err)
 	}
+	if err := validation.ValidateProxyConfig(proxyCfg); err != nil {
+		return nil, fmt.Errorf("play flow: %w", err)
+	}
 
 	task := models.Task{
-		ID:         uuid.New().String(),
-		Name:       "Playback: " + flow.Name,
-		URL:        url,
-		Steps:      steps,
-		Priority:   models.PriorityNormal,
-		Status:     models.TaskStatusPending,
-		MaxRetries: models.DefaultMaxRetries,
-		FlowID:     flowID,
-		Timeout:    timeout,
-		CreatedAt:  time.Now(),
+		ID:               uuid.New().String(),
+		Name:             "Playback: " + flow.Name,
+		URL:              url,
+		Steps:            steps,
+		Proxy:            proxyCfg,
+		Priority:         models.PriorityNormal,
+		Status:           models.TaskStatusPending,
+		MaxRetries:       models.DefaultMaxRetries,
+		FlowID:           flowID,
+		Timeout:          timeout,
+		IsolatedBrowser:  isolatedBrowser || proxyCfg.Unique,
+		BrowserProfileID: browserProfileID,
+		SkipHistorySeed:  skipHistorySeed,
+		CreatedAt:        time.Now(),
 		LoggingPolicy: func() *models.TaskLoggingPolicy {
 			if loggingPolicy != nil {
 				return loggingPolicy

@@ -71,9 +71,9 @@
       </div>
     </div>
     <div class="card">
-      <div class="label">Browser pool</div>
-      <div class="value">{view.pool.totalBrowsers}/{view.pool.maxBrowsers} browsers</div>
-      <div class="muted">{view.pool.activeTabs} active tabs · {view.pool.idleBrowsers} idle</div>
+      <div class="label">Browser Processes &amp; Pools</div>
+      <div class="value">{view.proxyPools.isolatedBrowsers} isolated · {view.pool.totalBrowsers + view.proxyPools.totalBrowsers} pooled</div>
+      <div class="muted">{view.proxyPools.pools} proxy pools · {view.pool.activeTabs + view.proxyPools.activeTabs} active tabs · {view.queue.runningProxied ?? 0}/{view.queue.proxyConcurrencyLimit ?? 0} proxied slots</div>
     </div>
     <div class="card">
       <div class="label">Persistence</div>

@@ -153,6 +153,7 @@ type Runner struct {
 	pool                 *BrowserPool
 	proxyPools           map[string]*BrowserPool
 	localProxyManager    *localproxy.Manager
+	proxyMode            models.ProxyMode
 	profileStore         *ProfileStore
 	defaultLoggingPolicy models.TaskLoggingPolicy
 
@@ -243,6 +244,51 @@ func (r *Runner) SetLocalProxyManager(m *localproxy.Manager) {
 	r.mu.Lock()
 	r.localProxyManager = m
 	r.mu.Unlock()
+}
+
+// SetProxyMode configures native direct vs local multiplexed gateway routing.
+func (r *Runner) SetProxyMode(mode models.ProxyMode) {
+	r.mu.Lock()
+	switch mode {
+	case models.ProxyModeAuto, models.ProxyModeGateway, models.ProxyModeDirect:
+		r.proxyMode = mode
+	default:
+		r.proxyMode = models.ProxyModeAuto
+	}
+	r.mu.Unlock()
+}
+
+func (r *Runner) ProxyMode() models.ProxyMode {
+	r.mu.Lock()
+	mode := r.proxyMode
+	r.mu.Unlock()
+	if mode == "" {
+		return models.ProxyModeAuto
+	}
+	return mode
+}
+
+func (r *Runner) resolveEffectiveProxy(upstream models.ProxyConfig, localMgr *localproxy.Manager, result *models.TaskResult) models.ProxyConfig {
+	if upstream.Server == "" {
+		return upstream
+	}
+	mode := r.ProxyMode()
+	hasAuth := upstream.Username != "" || upstream.Password != ""
+	// Native Chrome direct path for unauthenticated proxies eliminates local relay & CDP Fetch overhead.
+	if mode == models.ProxyModeDirect || (mode == models.ProxyModeAuto && !hasAuth) {
+		return upstream
+	}
+	if localMgr == nil {
+		return upstream
+	}
+	localProxy, err := localMgr.Endpoint(upstream)
+	if err != nil {
+		if result != nil {
+			r.addLog(result, "warn", fmt.Sprintf("local proxy endpoint unavailable, using upstream proxy directly: %v", err))
+		}
+		return upstream
+	}
+	return localProxy
 }
 
 func (r *Runner) SetDefaultLoggingPolicy(policy models.TaskLoggingPolicy) {
@@ -523,14 +569,7 @@ func (r *Runner) RunTask(ctx context.Context, task models.Task) (result *models.
 	localProxyManager := r.localProxyManager
 	r.mu.Unlock()
 
-	effectiveProxy := task.Proxy
-	if localProxyManager != nil && task.Proxy.Server != "" {
-		if localProxy, err := localProxyManager.Endpoint(task.Proxy); err == nil {
-			effectiveProxy = localProxy
-		} else {
-			r.addLog(result, "warn", fmt.Sprintf("local proxy endpoint unavailable, using upstream proxy directly: %v", err))
-		}
-	}
+	effectiveProxy := r.resolveEffectiveProxy(task.Proxy, localProxyManager, result)
 
 	var sharedMultiTab bool
 	var seedPayload *ProfileSeedPayload

@@ -2,12 +2,14 @@ package proxy
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log"
 	"math"
 	"math/rand"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -16,12 +18,36 @@ import (
 
 	"flowpilot/internal/database"
 	"flowpilot/internal/models"
+
+	xproxy "golang.org/x/net/proxy"
 )
 
-// Manager handles proxy pool selection, rotation, and health checks.
+const (
+	defaultHealthCheckURL         = "http://chhotu-bin.infy.uk"
+	defaultHealthCheckInterval    = 300
+	defaultHealthCheckConcurrency = 50
+	defaultMaxFailures            = 3
+	healthCheckTimeout            = 10 * time.Second
+)
+
+// Manager handles proxy pool selection, rotation, cooldowns, and health checks.
 var ErrNoHealthyProxies = errors.New("no healthy proxies available")
 var ErrProxyRateLimited = errors.New("all matching proxies are currently rate limited")
 var ErrProxyInUse = errors.New("all matching proxies are currently exclusively leased by active browser processes")
+
+// CheckOutcome captures the result of testing a single proxy endpoint.
+type CheckOutcome struct {
+	Healthy bool
+	Latency int
+	ExitIP  string
+	Err     error
+}
+
+type poolSnapshot struct {
+	version uint64
+	healthy []models.Proxy
+	byGeo   map[string][]models.Proxy
+}
 
 type Reservation struct {
 	manager *Manager
@@ -53,16 +79,21 @@ func (r *Reservation) Release() error {
 	return r.Complete(false)
 }
 
-// Manager handles proxy pool selection, rotation, and health checks.
+// Manager handles proxy pool selection, rotation, circuit-breaker cooldowns, and health checks.
 type Manager struct {
 	db     *database.DB
 	config models.ProxyPoolConfig
 
+	cacheMu  sync.RWMutex
+	snapshot *poolSnapshot
+
 	mu                   sync.Mutex
-	rrIndex              int // round-robin index
+	rrIndex              int
 	activeReservations   map[string]int
 	countryFallbackCount map[string]int
 	requestTimes         map[string][]time.Time
+	consecutiveFailures  map[string]int
+	cooldownUntil        map[string]time.Time
 	now                  func() time.Time
 	stopOnce             sync.Once
 	stopCh               chan struct{}
@@ -71,13 +102,16 @@ type Manager struct {
 // NewManager creates a new proxy manager.
 func NewManager(db *database.DB, config models.ProxyPoolConfig) *Manager {
 	if config.HealthCheckURL == "" {
-		config.HealthCheckURL = "http://chhotu-bin.infy.uk"
+		config.HealthCheckURL = defaultHealthCheckURL
 	}
 	if config.HealthCheckInterval == 0 {
-		config.HealthCheckInterval = 300 // 5 minutes
+		config.HealthCheckInterval = defaultHealthCheckInterval
+	}
+	if config.HealthCheckConcurrency <= 0 {
+		config.HealthCheckConcurrency = defaultHealthCheckConcurrency
 	}
 	if config.MaxFailures == 0 {
-		config.MaxFailures = 3
+		config.MaxFailures = defaultMaxFailures
 	}
 
 	return &Manager{
@@ -86,9 +120,52 @@ func NewManager(db *database.DB, config models.ProxyPoolConfig) *Manager {
 		activeReservations:   make(map[string]int),
 		countryFallbackCount: make(map[string]int),
 		requestTimes:         make(map[string][]time.Time),
+		consecutiveFailures:  make(map[string]int),
+		cooldownUntil:        make(map[string]time.Time),
 		now:                  time.Now,
 		stopCh:               make(chan struct{}),
 	}
+}
+
+func (m *Manager) InvalidateCache() {
+	m.cacheMu.Lock()
+	m.snapshot = nil
+	m.cacheMu.Unlock()
+}
+
+func (m *Manager) getHealthySnapshot(ctx context.Context) (*poolSnapshot, error) {
+	currentVersion := m.db.ProxyVersion()
+
+	m.cacheMu.RLock()
+	snap := m.snapshot
+	m.cacheMu.RUnlock()
+	if snap != nil && snap.version == currentVersion {
+		return snap, nil
+	}
+
+	proxies, err := m.db.ListHealthyProxies(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list healthy proxies: %w", err)
+	}
+	// Re-read version after query so concurrent writes invalidate properly on the next call.
+	byGeo := make(map[string][]models.Proxy)
+	for _, p := range proxies {
+		key := strings.ToUpper(strings.TrimSpace(p.Geo))
+		if key != "" {
+			byGeo[key] = append(byGeo[key], p)
+		}
+	}
+	next := &poolSnapshot{
+		version: currentVersion,
+		healthy: proxies,
+		byGeo:   byGeo,
+	}
+	m.cacheMu.Lock()
+	if m.db.ProxyVersion() == currentVersion {
+		m.snapshot = next
+	}
+	m.cacheMu.Unlock()
+	return next, nil
 }
 
 func (m *Manager) dbWriteContext(parent context.Context) (context.Context, context.CancelFunc) {
@@ -97,22 +174,33 @@ func (m *Manager) dbWriteContext(parent context.Context) (context.Context, conte
 }
 
 func logUpdateProxyHealthError(proxyID string, err error) {
-	const updateProxyHealthErrFmt = "update proxy %s health: %v"
-	log.Printf(updateProxyHealthErrFmt, proxyID, err)
+	log.Printf("update proxy %s health: %v", proxyID, err)
 }
 
 // StartHealthChecks begins periodic proxy health checks.
 func (m *Manager) StartHealthChecks(ctx context.Context) {
-	ticker := time.NewTicker(time.Duration(m.config.HealthCheckInterval) * time.Second)
+	m.mu.Lock()
+	interval := m.config.HealthCheckInterval
+	m.mu.Unlock()
+	if interval <= 0 {
+		interval = defaultHealthCheckInterval
+	}
+	ticker := time.NewTicker(time.Duration(interval) * time.Second)
 	defer ticker.Stop()
 
-	// Run initial check.
 	m.checkAll(ctx)
 
 	for {
 		select {
 		case <-ticker.C:
 			m.checkAll(ctx)
+			m.mu.Lock()
+			nextInterval := m.config.HealthCheckInterval
+			m.mu.Unlock()
+			if nextInterval > 0 && nextInterval != interval {
+				interval = nextInterval
+				ticker.Reset(time.Duration(interval) * time.Second)
+			}
 		case <-m.stopCh:
 			return
 		case <-ctx.Done():
@@ -128,16 +216,15 @@ func (m *Manager) Stop() {
 	})
 }
 
-// UpdateHealthCheckConfig updates the health check interval (in seconds) and URL
-// for future health check cycles. Changes take effect on the next tick.
-func (m *Manager) UpdateHealthCheckConfig(intervalSeconds int, url string) {
+// UpdateHealthCheckConfig updates the health check interval (in seconds) and URL.
+func (m *Manager) UpdateHealthCheckConfig(intervalSeconds int, rawURL string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if intervalSeconds > 0 {
 		m.config.HealthCheckInterval = intervalSeconds
 	}
-	if url != "" {
-		m.config.HealthCheckURL = url
+	if rawURL != "" {
+		m.config.HealthCheckURL = rawURL
 	}
 }
 
@@ -150,8 +237,14 @@ func (m *Manager) SetConfig(cfg models.ProxyPoolConfig) {
 	if cfg.HealthCheckInterval > 0 {
 		m.config.HealthCheckInterval = cfg.HealthCheckInterval
 	}
+	if cfg.HealthCheckConcurrency > 0 {
+		m.config.HealthCheckConcurrency = cfg.HealthCheckConcurrency
+	}
 	if cfg.MaxFailures > 0 {
 		m.config.MaxFailures = cfg.MaxFailures
+	}
+	if cfg.CooldownSeconds >= 0 {
+		m.config.CooldownSeconds = cfg.CooldownSeconds
 	}
 	if cfg.HealthCheckURL != "" {
 		m.config.HealthCheckURL = cfg.HealthCheckURL
@@ -168,6 +261,19 @@ func (m *Manager) healthCheckURL() string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.config.HealthCheckURL
+}
+
+func (m *Manager) healthCheckConcurrency() int {
+	m.mu.Lock()
+	c := m.config.HealthCheckConcurrency
+	m.mu.Unlock()
+	if c <= 0 {
+		return defaultHealthCheckConcurrency
+	}
+	if c > 200 {
+		return 200
+	}
+	return c
 }
 
 func (m *Manager) ActiveReservationCounts() map[string]int {
@@ -191,6 +297,21 @@ func (m *Manager) CheckAllProxies(ctx context.Context) error {
 	return nil
 }
 
+func (m *Manager) CheckProxiesByProvider(ctx context.Context, providerID string) error {
+	proxies, err := m.db.ListProxies(ctx)
+	if err != nil {
+		return fmt.Errorf("list proxies for provider health check: %w", err)
+	}
+	subset := make([]models.Proxy, 0)
+	for _, p := range proxies {
+		if p.ProviderID == providerID {
+			subset = append(subset, p)
+		}
+	}
+	m.checkProxyBatch(ctx, subset)
+	return nil
+}
+
 func (m *Manager) CheckProxyByID(ctx context.Context, proxyID string) error {
 	proxies, err := m.db.ListProxies(ctx)
 	if err != nil {
@@ -206,7 +327,6 @@ func (m *Manager) CheckProxyByID(ctx context.Context, proxyID string) error {
 }
 
 // SelectProxy picks a proxy based on the configured rotation strategy.
-// If geo is specified, only proxies in that geo are considered.
 func (m *Manager) SelectProxy(ctx context.Context, geo string) (*models.Proxy, error) {
 	selected, _, direct, err := m.SelectProxyWithFallback(ctx, geo, models.ProxyFallbackStrict)
 	if direct || err != nil {
@@ -216,26 +336,9 @@ func (m *Manager) SelectProxy(ctx context.Context, geo string) (*models.Proxy, e
 }
 
 func (m *Manager) SelectProxyWithFallback(ctx context.Context, geo string, fallback models.ProxyRoutingFallback) (*models.Proxy, bool, bool, error) {
-	proxies, err := m.db.ListHealthyProxies(ctx)
-	if err != nil {
-		return nil, false, false, fmt.Errorf("list healthy proxies: %w", err)
-	}
-
-	filtered := filterProxiesByGeo(proxies, geo)
-	fallbackUsed := false
-	if len(filtered) == 0 {
-		switch fallback {
-		case models.ProxyFallbackAny:
-			filtered = proxies
-			fallbackUsed = strings.TrimSpace(geo) != ""
-		case models.ProxyFallbackDirect:
-			return nil, true, true, nil
-		default:
-			return nil, false, false, fmt.Errorf("no healthy proxies available (geo=%s)", geo)
-		}
-	}
-	if len(filtered) == 0 {
-		return nil, false, false, fmt.Errorf("no healthy proxies available (geo=%s)", geo)
+	filtered, fallbackUsed, direct, err := m.filterHealthyByGeo(ctx, geo, fallback)
+	if err != nil || direct {
+		return nil, fallbackUsed, direct, err
 	}
 	if fallbackUsed {
 		m.recordFallback(geo)
@@ -245,7 +348,10 @@ func (m *Manager) SelectProxyWithFallback(ctx context.Context, geo string, fallb
 	if strings.TrimSpace(geo) != "" {
 		selected = m.selectRandom(filtered)
 	} else {
-		switch m.config.Strategy {
+		m.mu.Lock()
+		strategy := m.config.Strategy
+		m.mu.Unlock()
+		switch strategy {
 		case models.RotationRoundRobin:
 			selected = m.selectRoundRobin(filtered)
 		case models.RotationRandom:
@@ -254,6 +360,8 @@ func (m *Manager) SelectProxyWithFallback(ctx context.Context, geo string, fallb
 			selected = m.selectLeastUsed(filtered)
 		case models.RotationLowestLatency:
 			selected = m.selectLowestLatency(filtered)
+		case models.RotationWeightedBest:
+			selected = m.selectWeightedBest(filtered)
 		default:
 			selected = m.selectRoundRobin(filtered)
 		}
@@ -261,8 +369,25 @@ func (m *Manager) SelectProxyWithFallback(ctx context.Context, geo string, fallb
 	return &selected, fallbackUsed, false, nil
 }
 
-// RecordUsage records whether a proxy was used successfully.
+// RecordUsage records whether a proxy was used successfully and manages circuit-breaker cooldowns.
 func (m *Manager) RecordUsage(proxyID string, success bool) error {
+	m.mu.Lock()
+	maxFailures := m.config.MaxFailures
+	cooldownSecs := m.config.CooldownSeconds
+	if success {
+		delete(m.consecutiveFailures, proxyID)
+		delete(m.cooldownUntil, proxyID)
+	} else if cooldownSecs > 0 {
+		m.consecutiveFailures[proxyID]++
+		if maxFailures <= 0 {
+			maxFailures = defaultMaxFailures
+		}
+		if m.consecutiveFailures[proxyID] >= maxFailures {
+			m.cooldownUntil[proxyID] = m.now().Add(time.Duration(cooldownSecs) * time.Second)
+		}
+	}
+	m.mu.Unlock()
+
 	dbCtx, cancel := m.dbWriteContext(context.TODO())
 	defer cancel()
 	return m.db.IncrementProxyUsage(dbCtx, proxyID, success)
@@ -293,7 +418,14 @@ func (m *Manager) reserveProxyWithOptions(ctx context.Context, geo string, fallb
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	rateAvailable, wait := m.filterRateAvailableLocked(filtered, m.now())
+	now := m.now()
+	eligible := m.filterCooldownAvailableLocked(filtered, now)
+	if len(eligible) == 0 {
+		// Fall back to full healthy pool if every matching proxy is only in soft cooldown.
+		eligible = filtered
+	}
+
+	rateAvailable, wait := m.filterRateAvailableLocked(eligible, now)
 	if len(rateAvailable) == 0 {
 		return nil, fallbackUsed, false, fmt.Errorf("%w (geo=%s, retry_after=%s)", ErrProxyRateLimited, geo, wait)
 	}
@@ -311,6 +443,23 @@ func (m *Manager) reserveProxyWithOptions(ctx context.Context, geo string, fallb
 	}
 
 	return &Reservation{manager: m, proxy: selected}, fallbackUsed, false, nil
+}
+
+func (m *Manager) filterCooldownAvailableLocked(proxies []models.Proxy, now time.Time) []models.Proxy {
+	if len(m.cooldownUntil) == 0 {
+		return proxies
+	}
+	out := make([]models.Proxy, 0, len(proxies))
+	for _, p := range proxies {
+		until, cooling := m.cooldownUntil[p.ID]
+		if !cooling || !now.Before(until) {
+			if cooling {
+				delete(m.cooldownUntil, p.ID)
+			}
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 func (m *Manager) selectCandidatesLocked(proxies []models.Proxy, geo string, exclusive bool) ([]models.Proxy, error) {
@@ -356,6 +505,8 @@ func (m *Manager) pickCandidateLocked(candidates []models.Proxy, randomWithinPoo
 		return m.selectLeastUsed(candidates)
 	case models.RotationLowestLatency:
 		return m.selectLowestLatency(candidates)
+	case models.RotationWeightedBest:
+		return m.selectWeightedBest(candidates)
 	default:
 		idx := m.rrIndex % len(candidates)
 		m.rrIndex++
@@ -395,18 +546,25 @@ func (m *Manager) HasAvailableProxyWithOptions(ctx context.Context, geo string, 
 }
 
 func (m *Manager) filterHealthyByGeo(ctx context.Context, geo string, fallback models.ProxyRoutingFallback) ([]models.Proxy, bool, bool, error) {
-	proxies, err := m.db.ListHealthyProxies(ctx)
+	snap, err := m.getHealthySnapshot(ctx)
 	if err != nil {
-		return nil, false, false, fmt.Errorf("list healthy proxies: %w", err)
+		return nil, false, false, err
 	}
 
-	filtered := filterProxiesByGeo(proxies, geo)
+	geoKey := strings.ToUpper(strings.TrimSpace(geo))
+	var filtered []models.Proxy
+	if geoKey == "" {
+		filtered = snap.healthy
+	} else {
+		filtered = snap.byGeo[geoKey]
+	}
+
 	fallbackUsed := false
 	if len(filtered) == 0 {
 		switch fallback {
 		case models.ProxyFallbackAny:
-			filtered = proxies
-			fallbackUsed = strings.TrimSpace(geo) != ""
+			filtered = snap.healthy
+			fallbackUsed = geoKey != ""
 		case models.ProxyFallbackDirect:
 			return nil, true, true, nil
 		default:
@@ -591,13 +749,36 @@ func (m *Manager) selectLeastUsed(proxies []models.Proxy) models.Proxy {
 func (m *Manager) selectLowestLatency(proxies []models.Proxy) models.Proxy {
 	best := proxies[0]
 	for i := 1; i < len(proxies); i++ {
-		// Only consider proxies with measured latency (> 0).
-		// Replace best if it has no latency data, or if this proxy is faster.
 		if proxies[i].Latency > 0 && (best.Latency == 0 || proxies[i].Latency < best.Latency) {
 			best = proxies[i]
 		}
 	}
 	return best
+}
+
+func (m *Manager) selectWeightedBest(proxies []models.Proxy) models.Proxy {
+	best := proxies[0]
+	bestScore := proxyScore(best)
+	for i := 1; i < len(proxies); i++ {
+		s := proxyScore(proxies[i])
+		if s > bestScore {
+			best = proxies[i]
+			bestScore = s
+		}
+	}
+	return best
+}
+
+func proxyScore(p models.Proxy) float64 {
+	success := p.SuccessRate
+	if p.TotalUsed == 0 {
+		success = 0.85
+	}
+	latencyFactor := 1.0
+	if p.Latency > 0 {
+		latencyFactor = 1.0 / (1.0 + float64(p.Latency)/500.0)
+	}
+	return success*0.7 + latencyFactor*0.3
 }
 
 func (m *Manager) checkAll(ctx context.Context) {
@@ -610,96 +791,182 @@ func (m *Manager) checkAll(ctx context.Context) {
 }
 
 func (m *Manager) checkProxyBatch(ctx context.Context, proxies []models.Proxy) {
+	if len(proxies) == 0 {
+		return
+	}
+	concurrency := m.healthCheckConcurrency()
+	if concurrency > len(proxies) {
+		concurrency = len(proxies)
+	}
+
+	updates := make([]database.ProxyHealthUpdate, len(proxies))
 	var wg sync.WaitGroup
-	sem := make(chan struct{}, 20)
-	for _, p := range proxies {
+	sem := make(chan struct{}, concurrency)
+	checkURL := m.healthCheckURL()
+
+	for i, p := range proxies {
 		wg.Add(1)
-		go func(px models.Proxy) {
+		go func(idx int, px models.Proxy) {
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			m.checkProxy(ctx, px)
-		}(p)
+			outcome := ProbeProxy(ctx, px, checkURL, healthCheckTimeout)
+			status := models.ProxyStatusUnhealthy
+			if outcome.Healthy {
+				status = models.ProxyStatusHealthy
+				m.mu.Lock()
+				delete(m.consecutiveFailures, px.ID)
+				delete(m.cooldownUntil, px.ID)
+				m.mu.Unlock()
+			}
+			updates[idx] = database.ProxyHealthUpdate{
+				ID:      px.ID,
+				Status:  status,
+				Latency: outcome.Latency,
+				ExitIP:  outcome.ExitIP,
+			}
+		}(i, p)
 	}
 	wg.Wait()
+
+	dbCtx := context.WithoutCancel(ctx)
+	writeCtx, cancel := m.dbWriteContext(dbCtx)
+	defer cancel()
+	if err := m.db.UpdateProxyHealthBatch(writeCtx, updates); err != nil {
+		log.Printf("batch update proxy health: %v", err)
+	}
 }
 
 func (m *Manager) checkProxy(ctx context.Context, proxy models.Proxy) {
-	if proxy.Protocol == "" {
-		proxy.Protocol = "http"
+	outcome := ProbeProxy(ctx, proxy, m.healthCheckURL(), healthCheckTimeout)
+	status := models.ProxyStatusUnhealthy
+	if outcome.Healthy {
+		status = models.ProxyStatusHealthy
 	}
-
-	// Use context.WithoutCancel so that DB writes can complete even if the
-	// health-check request context was cancelled (e.g. in tests or on shutdown).
-	// This keeps the parent's values (trace IDs, etc.) while dropping the
-	// cancellation signal, satisfying the Sonar rule against context.Background().
 	dbCtx := context.WithoutCancel(ctx)
-
-	proxyURL, err := url.Parse(fmt.Sprintf("%s://%s", proxy.Protocol, proxy.Server))
-	if err != nil {
-		writeCtx, cancel := m.dbWriteContext(dbCtx)
-		dbErr := m.db.UpdateProxyHealth(writeCtx, proxy.ID, models.ProxyStatusUnhealthy, 0)
-		cancel()
-		if dbErr != nil {
-			logUpdateProxyHealthError(proxy.ID, dbErr)
-		}
-		return
-	}
-
-	if proxy.Username != "" {
-		proxyURL.User = url.UserPassword(proxy.Username, proxy.Password)
-	}
-
-	transport := &http.Transport{Proxy: http.ProxyURL(proxyURL)}
-	client := &http.Client{
-		Transport: transport,
-		Timeout:   10 * time.Second,
-	}
-	defer transport.CloseIdleConnections()
-
-	start := time.Now()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, m.healthCheckURL(), nil)
-	if err != nil {
-		writeCtx, cancel := m.dbWriteContext(dbCtx)
-		dbErr := m.db.UpdateProxyHealth(writeCtx, proxy.ID, models.ProxyStatusUnhealthy, 0)
-		cancel()
-		if dbErr != nil {
-			logUpdateProxyHealthError(proxy.ID, dbErr)
-		}
-		return
-	}
-
-	resp, err := client.Do(req)
-	latency := int(time.Since(start).Milliseconds())
-
-	if err != nil {
-		writeCtx, cancel := m.dbWriteContext(dbCtx)
-		dbErr := m.db.UpdateProxyHealth(writeCtx, proxy.ID, models.ProxyStatusUnhealthy, latency)
-		cancel()
-		if dbErr != nil {
-			logUpdateProxyHealthError(proxy.ID, dbErr)
-		}
-		return
-	}
-	defer func() {
-		_, _ = io.Copy(io.Discard, resp.Body) // drain so connection can be reused
-		resp.Body.Close()
-	}()
-
-	if resp.StatusCode >= 400 {
-		writeCtx, cancel := m.dbWriteContext(dbCtx)
-		dbErr := m.db.UpdateProxyHealth(writeCtx, proxy.ID, models.ProxyStatusUnhealthy, latency)
-		cancel()
-		if dbErr != nil {
-			logUpdateProxyHealthError(proxy.ID, dbErr)
-		}
-		return
-	}
-
 	writeCtx, cancel := m.dbWriteContext(dbCtx)
-	dbErr := m.db.UpdateProxyHealth(writeCtx, proxy.ID, models.ProxyStatusHealthy, latency)
+	dbErr := m.db.UpdateProxyHealthWithIP(writeCtx, proxy.ID, status, outcome.Latency, outcome.ExitIP)
 	cancel()
 	if dbErr != nil {
 		logUpdateProxyHealthError(proxy.ID, dbErr)
 	}
+}
+
+// ProbeProxy tests one proxy against checkURL and extracts an exit IP when present.
+func ProbeProxy(ctx context.Context, proxy models.Proxy, checkURL string, timeout time.Duration) CheckOutcome {
+	if timeout <= 0 {
+		timeout = healthCheckTimeout
+	}
+	if checkURL == "" {
+		checkURL = defaultHealthCheckURL
+	}
+	proto := proxy.Protocol
+	if proto == "" {
+		proto = models.ProxyHTTP
+	}
+
+	transport, err := buildProbeTransport(proto, proxy.Server, proxy.Username, proxy.Password, timeout)
+	if err != nil {
+		return CheckOutcome{Healthy: false, Err: err}
+	}
+	defer transport.CloseIdleConnections()
+
+	client := &http.Client{
+		Transport: transport,
+		Timeout:   timeout,
+	}
+
+	start := time.Now()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, checkURL, nil)
+	if err != nil {
+		return CheckOutcome{Healthy: false, Err: err}
+	}
+	resp, err := client.Do(req)
+	latency := int(time.Since(start).Milliseconds())
+	if err != nil {
+		return CheckOutcome{Healthy: false, Latency: latency, Err: err}
+	}
+	defer func() {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64*1024))
+		resp.Body.Close()
+	}()
+
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+	if resp.StatusCode >= 400 {
+		return CheckOutcome{Healthy: false, Latency: latency, Err: fmt.Errorf("health check HTTP %d", resp.StatusCode)}
+	}
+	exitIP := extractExitIP(body)
+	return CheckOutcome{Healthy: true, Latency: latency, ExitIP: exitIP}
+}
+
+func buildProbeTransport(proto models.ProxyProtocol, server, username, password string, timeout time.Duration) (*http.Transport, error) {
+	if proto == models.ProxySOCKS5 || proto == models.ProxySOCKS5H {
+		var auth *xproxy.Auth
+		if username != "" {
+			auth = &xproxy.Auth{User: username, Password: password}
+		}
+		baseDialer := &net.Dialer{Timeout: timeout, KeepAlive: 30 * time.Second}
+		dialer, err := xproxy.SOCKS5("tcp", server, auth, baseDialer)
+		if err != nil {
+			return nil, fmt.Errorf("build socks5 probe dialer: %w", err)
+		}
+		tr := &http.Transport{
+			DisableKeepAlives:   true,
+			TLSHandshakeTimeout: timeout,
+		}
+		if ctxDialer, ok := dialer.(xproxy.ContextDialer); ok {
+			tr.DialContext = ctxDialer.DialContext
+		} else {
+			tr.DialContext = func(_ context.Context, network, addr string) (net.Conn, error) {
+				return dialer.Dial(network, addr)
+			}
+		}
+		return tr, nil
+	}
+
+	proxyURL, err := url.Parse(fmt.Sprintf("%s://%s", proto, server))
+	if err != nil {
+		return nil, fmt.Errorf("parse proxy url: %w", err)
+	}
+	if username != "" {
+		proxyURL.User = url.UserPassword(username, password)
+	}
+	return &http.Transport{
+		Proxy:               http.ProxyURL(proxyURL),
+		DialContext:         (&net.Dialer{Timeout: timeout, KeepAlive: 30 * time.Second}).DialContext,
+		TLSHandshakeTimeout: timeout,
+		DisableKeepAlives:   true,
+	}, nil
+}
+
+func extractExitIP(body []byte) string {
+	trimmed := strings.TrimSpace(string(body))
+	if trimmed == "" {
+		return ""
+	}
+	if ip := net.ParseIP(trimmed); ip != nil {
+		return ip.String()
+	}
+	if strings.HasPrefix(trimmed, "{") {
+		var obj map[string]any
+		if json.Unmarshal(body, &obj) == nil {
+			for _, key := range []string{"ip", "origin", "query", "ipAddress"} {
+				if raw, ok := obj[key].(string); ok {
+					first := strings.TrimSpace(strings.Split(raw, ",")[0])
+					if ip := net.ParseIP(first); ip != nil {
+						return ip.String()
+					}
+				}
+			}
+		}
+	}
+	for _, line := range strings.Split(trimmed, "\n") {
+		if strings.HasPrefix(line, "ip=") {
+			cand := strings.TrimSpace(strings.TrimPrefix(line, "ip="))
+			if ip := net.ParseIP(cand); ip != nil {
+				return ip.String()
+			}
+		}
+	}
+	return ""
 }

@@ -28,7 +28,7 @@ var (
 	ErrEmptyServer          = errors.New("proxy server must not be empty")
 	ErrInvalidServer        = errors.New("proxy server must be in host:port format")
 	ErrInvalidPriority      = errors.New("priority must be 1, 5, or 10")
-	ErrInvalidProtocol      = errors.New("protocol must be http, https, or socks5")
+	ErrInvalidProtocol      = errors.New("protocol must be http, https, socks5, or socks5h")
 	ErrTooManyTags          = errors.New("too many tags (max 20)")
 	ErrTagTooLong           = errors.New("tag must not exceed 50 characters")
 	ErrTagEmpty             = errors.New("tag must not be empty")
@@ -90,9 +90,10 @@ var validPriorities = map[models.TaskPriority]bool{
 }
 
 var validProtocols = map[models.ProxyProtocol]bool{
-	models.ProxyHTTP:   true,
-	models.ProxyHTTPS:  true,
-	models.ProxySOCKS5: true,
+	models.ProxyHTTP:    true,
+	models.ProxyHTTPS:   true,
+	models.ProxySOCKS5:  true,
+	models.ProxySOCKS5H: true,
 }
 
 var validProxyFallbacks = map[models.ProxyRoutingFallback]bool{

@@ -23,6 +23,7 @@ import (
 	"flowpilot/internal/monitoring"
 	"flowpilot/internal/plugin"
 	"flowpilot/internal/proxy"
+	"flowpilot/internal/proxyprovider"
 	"flowpilot/internal/queue"
 	"flowpilot/internal/recorder"
 	"flowpilot/internal/repeat"
@@ -40,9 +41,15 @@ type AppConfig struct {
 	SeedFullProfile       bool
 	DefaultBrowserProfile string
 	RetentionDays         int
-	HealthCheckInterval   int
-	MaxProxyFailures      int
-	HealthCheckURL        string
+	HealthCheckInterval    int
+	HealthCheckConcurrency int
+	MaxProxyFailures       int
+	ProxyCooldownSeconds   int
+	HealthCheckURL         string
+	ProxyMode              string
+	ProxyStrategy          string
+	AutoRotateOnFail       bool
+	ProxyAutoSyncEnabled   bool
 	CaptureStepLogs       bool
 	CaptureNetworkLogs    bool
 	CaptureScreenshots    bool
@@ -72,10 +79,16 @@ func DefaultAppConfig() AppConfig {
 		SeedIsolatedHistory:   true,
 		SeedFullProfile:       false,
 		DefaultBrowserProfile: "default",
-		RetentionDays:         90,
-		HealthCheckInterval:   30,
-		MaxProxyFailures:      2,
-		HealthCheckURL:        "http://chhotu-bin.infy.uk",
+		RetentionDays:          90,
+		HealthCheckInterval:    30,
+		HealthCheckConcurrency: 50,
+		MaxProxyFailures:       2,
+		ProxyCooldownSeconds:   60,
+		HealthCheckURL:         "https://api.ipify.org?format=json",
+		ProxyMode:              string(models.ProxyModeAuto),
+		ProxyStrategy:          string(models.RotationWeightedBest),
+		AutoRotateOnFail:       true,
+		ProxyAutoSyncEnabled:   true,
 
 		CaptureStepLogs:    true,
 		CaptureNetworkLogs: false,
@@ -94,6 +107,7 @@ type App struct {
 	pool              *browser.BrowserPool
 	queue             *queue.Queue
 	proxyManager      *proxy.Manager
+	proxyProviderSvc  *proxyprovider.Service
 	localProxyManager *localproxy.Manager
 	profileStore      *browser.ProfileStore
 	manualBrowser     *browser.ManualBrowserManager
@@ -168,6 +182,18 @@ func (a *App) loadConfigFromDisk() error {
 	if cfg.LogSlogLevel == "" {
 		cfg.LogSlogLevel = DefaultAppConfig().LogSlogLevel
 	}
+	if cfg.ProxyMode == "" {
+		cfg.ProxyMode = string(models.ProxyModeAuto)
+	}
+	if cfg.ProxyStrategy == "" {
+		cfg.ProxyStrategy = string(models.RotationWeightedBest)
+	}
+	if cfg.HealthCheckConcurrency <= 0 {
+		cfg.HealthCheckConcurrency = 50
+	}
+	if cfg.ProxyCooldownSeconds < 0 {
+		cfg.ProxyCooldownSeconds = 60
+	}
 	a.configMu.Lock()
 	a.config = cfg
 	a.configMu.Unlock()
@@ -225,13 +251,24 @@ func (a *App) initCaptchaAndProxies(ctx context.Context) error {
 		}
 	}
 
+	strategy := models.RotationStrategy(a.config.ProxyStrategy)
+	if strategy == "" {
+		strategy = models.RotationWeightedBest
+	}
 	a.proxyManager = proxy.NewManager(a.db, models.ProxyPoolConfig{
-		Strategy:            models.RotationRoundRobin,
-		HealthCheckInterval: a.config.HealthCheckInterval,
-		MaxFailures:         a.config.MaxProxyFailures,
-		HealthCheckURL:      a.config.HealthCheckURL,
+		Strategy:               strategy,
+		HealthCheckInterval:    a.config.HealthCheckInterval,
+		HealthCheckConcurrency: a.config.HealthCheckConcurrency,
+		MaxFailures:            a.config.MaxProxyFailures,
+		CooldownSeconds:        a.config.ProxyCooldownSeconds,
+		HealthCheckURL:         a.config.HealthCheckURL,
 	})
 	go a.proxyManager.StartHealthChecks(ctx)
+
+	a.proxyProviderSvc = proxyprovider.NewService(a.db, a.proxyManager)
+	if a.config.ProxyAutoSyncEnabled {
+		go a.proxyProviderSvc.StartAutoSync(ctx)
+	}
 	return nil
 }
 
@@ -309,6 +346,7 @@ func (a *App) initBrowserAndPool(ctx context.Context) error {
 	a.runner = runner
 	a.localProxyManager = localproxy.NewManager(5 * time.Minute)
 	a.runner.SetLocalProxyManager(a.localProxyManager)
+	a.runner.SetProxyMode(models.ProxyMode(a.config.ProxyMode))
 	profileStore, err := browser.NewProfileStore(a.dataDir)
 	if err != nil {
 		return fmt.Errorf("init browser profile store: %w", err)
@@ -632,6 +670,9 @@ func (a *App) cleanup() {
 	}
 	if a.pool != nil {
 		a.pool.Stop()
+	}
+	if a.proxyProviderSvc != nil {
+		a.proxyProviderSvc.Stop()
 	}
 	if a.proxyManager != nil {
 		a.proxyManager.Stop()

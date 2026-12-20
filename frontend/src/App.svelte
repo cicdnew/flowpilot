@@ -19,6 +19,7 @@
   import CaptchaSettings from './components/CaptchaSettings.svelte';
   import RuntimeSettings from './components/RuntimeSettings.svelte';
   import ManualBrowserSettings from './components/ManualBrowserSettings.svelte';
+  import ProxyProviderSettings from './components/ProxyProviderSettings.svelte';
   import VisualDiffViewer from './components/VisualDiffViewer.svelte';
   import {
     tasks,
@@ -45,7 +46,7 @@
     { id: 'visual', label: 'Visual', description: 'Review baselines and detect UI drift quickly.' },
     { id: 'observability', label: 'Observability', description: 'Live health, queue, pool, plugin, MCP and step-latency metrics.' },
     { id: 'plugins', label: 'Plugins', description: 'Inspect installed step-action and hook plugins.' },
-    { id: 'settings', label: 'Settings', description: 'Configure captcha and runtime integrations.' },
+    { id: 'settings', label: 'Settings', description: 'Configure 150+ proxy providers, captcha, and runtime.' },
   ];
 
   let showCreateModal = false;
@@ -279,6 +280,7 @@
       {:else if $activeTab === 'settings'}
         <div class="panel-view">
           <div class="settings-scroll">
+            <ProxyProviderSettings />
             <div class="settings-top-row">
               <RuntimeSettings />
               <CaptchaSettings />

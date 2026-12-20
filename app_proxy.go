@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"flowpilot/internal/models"
+	"flowpilot/internal/proxy"
+	"flowpilot/internal/proxyprovider"
 	"flowpilot/internal/validation"
 
 	"github.com/google/uuid"
@@ -91,14 +93,106 @@ func (a *App) BulkAddProxies(inputs []BulkProxyInput) ([]models.Proxy, error) {
 			CreatedAt:            time.Now(),
 		})
 	}
+	if err := a.db.BulkCreateProxies(a.ctx, proxies); err != nil {
+		return nil, fmt.Errorf("bulk add proxies: %w", err)
+	}
 	for i := range proxies {
-		if err := a.db.CreateProxy(a.ctx, proxies[i]); err != nil {
-			return nil, fmt.Errorf("bulk add proxy %d: %w", i, err)
-		}
 		proxies[i].Username = maskCredential(proxies[i].Username)
 		proxies[i].Password = maskCredential(proxies[i].Password)
 	}
 	return proxies, nil
+}
+
+// BulkImportProxyText parses ANY common proxy text/JSON/CSV format and inserts in a single transaction.
+func (a *App) BulkImportProxyText(rawText, defaultProtocol, defaultGeo string) ([]models.Proxy, error) {
+	if err := a.ready(); err != nil {
+		return nil, err
+	}
+	items, _, err := proxyprovider.ParseProxies([]byte(rawText), proxyprovider.FormatAuto, defaultProtocol, "", "", defaultGeo)
+	if err != nil {
+		return nil, fmt.Errorf("parse proxy import: %w", err)
+	}
+	if len(items) == 0 {
+		return nil, fmt.Errorf("no valid proxies found in input")
+	}
+	now := time.Now()
+	proxies := make([]models.Proxy, 0, len(items))
+	for _, item := range items {
+		if err := validation.ValidateProxy(item.Server, item.Protocol); err != nil {
+			continue
+		}
+		proxies = append(proxies, models.Proxy{
+			ID:        uuid.New().String(),
+			Server:    item.Server,
+			Protocol:  item.Protocol,
+			Username:  item.Username,
+			Password:  item.Password,
+			Geo:       strings.ToUpper(strings.TrimSpace(item.Geo)),
+			City:      strings.TrimSpace(item.City),
+			ProxyType: item.ProxyType,
+			Status:    models.ProxyStatusUnknown,
+			Latency:   item.Latency,
+			CreatedAt: now,
+		})
+	}
+	if len(proxies) == 0 {
+		return nil, fmt.Errorf("no valid proxies passed validation")
+	}
+	if err := a.db.BulkCreateProxies(a.ctx, proxies); err != nil {
+		return nil, fmt.Errorf("bulk import proxies: %w", err)
+	}
+	for i := range proxies {
+		proxies[i].Username = maskCredential(proxies[i].Username)
+		proxies[i].Password = maskCredential(proxies[i].Password)
+	}
+	return proxies, nil
+}
+
+// TestSingleProxy probes one proxy in the pool and returns latency and exit IP.
+func (a *App) TestSingleProxy(id string) (models.ProviderTestResult, error) {
+	if err := a.ready(); err != nil {
+		return models.ProviderTestResult{}, err
+	}
+	proxies, err := a.db.ListProxies(a.ctx)
+	if err != nil {
+		return models.ProviderTestResult{}, err
+	}
+	for _, p := range proxies {
+		if p.ID != id {
+			continue
+		}
+		checkURL := "https://api.ipify.org?format=json"
+		if a.proxyManager != nil {
+			if cfgURL := a.proxyManager.GetConfig().HealthCheckURL; cfgURL != "" {
+				checkURL = cfgURL
+			}
+		}
+		ctx, cancel := context.WithTimeout(a.ctx, 15*time.Second)
+		defer cancel()
+		outcome := proxy.ProbeProxy(ctx, p, checkURL, 10*time.Second)
+		status := models.ProxyStatusUnhealthy
+		if outcome.Healthy {
+			status = models.ProxyStatusHealthy
+		}
+		_ = a.db.UpdateProxyHealthWithIP(a.ctx, p.ID, status, outcome.Latency, outcome.ExitIP)
+		res := models.ProviderTestResult{
+			OK:          outcome.Healthy,
+			LatencyMs:   int64(outcome.Latency),
+			ExitIP:      outcome.ExitIP,
+			Country:     p.Geo,
+			SampleProxy: p.Server,
+		}
+		if outcome.Healthy {
+			res.Message = fmt.Sprintf("Healthy · %dms", outcome.Latency)
+			if outcome.ExitIP != "" {
+				res.Message += fmt.Sprintf(" · Exit %s", outcome.ExitIP)
+			}
+		} else if outcome.Err != nil {
+			res.Error = outcome.Err.Error()
+		}
+		return res, nil
+	}
+	return models.ProviderTestResult{}, fmt.Errorf("proxy %s not found", id)
 }
 
 func (a *App) CheckProxiesHealth() (ProxyCheckResult, error) {

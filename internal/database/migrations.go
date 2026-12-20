@@ -167,6 +167,58 @@ func (db *DB) applyNamedMigrations(ctx context.Context) error {
 				return err
 			},
 		},
+		{
+			name:   "proxies.city",
+			table:  "proxies",
+			column: "city",
+			up: func(tx *sql.Tx) error {
+				_, err := tx.Exec(`ALTER TABLE proxies ADD COLUMN city TEXT DEFAULT ''`)
+				return err
+			},
+		},
+		{
+			name:   "proxies.proxy_type",
+			table:  "proxies",
+			column: "proxy_type",
+			up: func(tx *sql.Tx) error {
+				_, err := tx.Exec(`ALTER TABLE proxies ADD COLUMN proxy_type TEXT DEFAULT ''`)
+				return err
+			},
+		},
+		{
+			name:   "proxies.provider_id",
+			table:  "proxies",
+			column: "provider_id",
+			up: func(tx *sql.Tx) error {
+				_, err := tx.Exec(`ALTER TABLE proxies ADD COLUMN provider_id TEXT DEFAULT ''`)
+				return err
+			},
+		},
+		{
+			name:   "proxies.provider_name",
+			table:  "proxies",
+			column: "provider_name",
+			up: func(tx *sql.Tx) error {
+				_, err := tx.Exec(`ALTER TABLE proxies ADD COLUMN provider_name TEXT DEFAULT ''`)
+				return err
+			},
+		},
+		{
+			name:   "proxies.exit_ip",
+			table:  "proxies",
+			column: "exit_ip",
+			up: func(tx *sql.Tx) error {
+				_, err := tx.Exec(`ALTER TABLE proxies ADD COLUMN exit_ip TEXT DEFAULT ''`)
+				return err
+			},
+		},
+		{
+			name: "proxies.idx_provider_id",
+			up: func(tx *sql.Tx) error {
+				_, err := tx.Exec(`CREATE INDEX IF NOT EXISTS idx_proxies_provider_id ON proxies(provider_id)`)
+				return err
+			},
+		},
 	}
 
 	for _, m := range migrations {

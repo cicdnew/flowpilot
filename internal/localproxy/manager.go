@@ -2,21 +2,22 @@ package localproxy
 
 import (
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/hex"
 	"fmt"
 	"log"
 	"net"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"flowpilot/internal/models"
 )
 
 type endpointEntry struct {
+	key           string
 	upstream      models.ProxyConfig
-	listener      net.Listener
-	addr          string
 	localUsername string
 	localPassword string
 	active        int
@@ -24,13 +25,23 @@ type endpointEntry struct {
 	stopping      bool
 }
 
+// Manager multiplexes arbitrarily many upstream HTTP/HTTPS/SOCKS5/SOCKS5H proxies
+// through a single local authenticated SOCKS5 listener, keeping OS socket and
+// goroutine usage O(1) regardless of proxy pool size.
 type Manager struct {
 	mu                sync.Mutex
+	listener          net.Listener
+	listenerAddr      string
 	endpoints         map[string]*endpointEntry
+	byUser            map[string]*endpointEntry
 	idleTimeout       time.Duration
 	stopCh            chan struct{}
 	stopOnce          sync.Once
+	stopped           bool
 	wg                sync.WaitGroup
+	activeConns       atomic.Int64
+	totalConns        atomic.Int64
+	bytesRelayed      atomic.Int64
 	endpointCreations int64
 	endpointReuses    int64
 	authFailures      int64
@@ -44,6 +55,7 @@ func NewManager(idleTimeout time.Duration) *Manager {
 	}
 	m := &Manager{
 		endpoints:   make(map[string]*endpointEntry),
+		byUser:      make(map[string]*endpointEntry),
 		idleTimeout: idleTimeout,
 		stopCh:      make(chan struct{}),
 	}
@@ -53,7 +65,29 @@ func NewManager(idleTimeout time.Duration) *Manager {
 }
 
 func upstreamKey(cfg models.ProxyConfig) string {
-	return strings.Join([]string{string(cfg.Protocol), cfg.Server, cfg.Username, cfg.Password}, "|")
+	proto := cfg.Protocol
+	if proto == "" {
+		proto = models.ProxyHTTP
+	}
+	return strings.Join([]string{string(proto), cfg.Server, cfg.Username, cfg.Password}, "|")
+}
+
+func (m *Manager) ensureListenerLocked() (string, error) {
+	if m.stopped {
+		return "", fmt.Errorf("local proxy manager stopped")
+	}
+	if m.listener != nil {
+		return m.listenerAddr, nil
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return "", fmt.Errorf("listen local proxy: %w", err)
+	}
+	m.listener = ln
+	m.listenerAddr = ln.Addr().String()
+	m.wg.Add(1)
+	go m.serve(ln)
+	return m.listenerAddr, nil
 }
 
 func (m *Manager) Endpoint(cfg models.ProxyConfig) (models.ProxyConfig, error) {
@@ -63,44 +97,70 @@ func (m *Manager) Endpoint(cfg models.ProxyConfig) (models.ProxyConfig, error) {
 	key := upstreamKey(cfg)
 
 	m.mu.Lock()
+	addr, err := m.ensureListenerLocked()
+	if err != nil {
+		m.mu.Unlock()
+		return models.ProxyConfig{}, err
+	}
 	if entry, ok := m.endpoints[key]; ok && !entry.stopping {
 		entry.lastUsed = time.Now()
 		m.endpointReuses++
-		local := models.ProxyConfig{Server: entry.addr, Protocol: models.ProxySOCKS5, Username: entry.localUsername, Password: entry.localPassword}
+		local := models.ProxyConfig{
+			Server:   addr,
+			Protocol: models.ProxySOCKS5,
+			Username: entry.localUsername,
+			Password: entry.localPassword,
+		}
 		m.mu.Unlock()
 		return local, nil
 	}
 	m.mu.Unlock()
 
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		return models.ProxyConfig{}, fmt.Errorf("listen local proxy: %w", err)
-	}
 	localUser, err := randomCredential("fp")
 	if err != nil {
-		_ = ln.Close()
 		return models.ProxyConfig{}, fmt.Errorf("generate local proxy username: %w", err)
 	}
 	localPass, err := randomCredential("tok")
 	if err != nil {
-		_ = ln.Close()
 		return models.ProxyConfig{}, fmt.Errorf("generate local proxy password: %w", err)
 	}
-	entry := &endpointEntry{upstream: cfg, listener: ln, addr: ln.Addr().String(), localUsername: localUser, localPassword: localPass, lastUsed: time.Now()}
+	entry := &endpointEntry{
+		key:           key,
+		upstream:      cfg,
+		localUsername: localUser,
+		localPassword: localPass,
+		lastUsed:      time.Now(),
+	}
 
 	m.mu.Lock()
-	if existing, ok := m.endpoints[key]; ok && !existing.stopping {
+	addr, err = m.ensureListenerLocked()
+	if err != nil {
 		m.mu.Unlock()
-		_ = ln.Close()
-		return models.ProxyConfig{Server: existing.addr, Protocol: models.ProxySOCKS5, Username: existing.localUsername, Password: existing.localPassword}, nil
+		return models.ProxyConfig{}, err
+	}
+	if existing, ok := m.endpoints[key]; ok && !existing.stopping {
+		existing.lastUsed = time.Now()
+		m.endpointReuses++
+		local := models.ProxyConfig{
+			Server:   addr,
+			Protocol: models.ProxySOCKS5,
+			Username: existing.localUsername,
+			Password: existing.localPassword,
+		}
+		m.mu.Unlock()
+		return local, nil
 	}
 	m.endpoints[key] = entry
+	m.byUser[entry.localUsername] = entry
 	m.endpointCreations++
-	m.wg.Add(1)
+	local := models.ProxyConfig{
+		Server:   addr,
+		Protocol: models.ProxySOCKS5,
+		Username: entry.localUsername,
+		Password: entry.localPassword,
+	}
 	m.mu.Unlock()
-
-	go m.serve(key, entry)
-	return models.ProxyConfig{Server: entry.addr, Protocol: models.ProxySOCKS5, Username: entry.localUsername, Password: entry.localPassword}, nil
+	return local, nil
 }
 
 func randomCredential(prefix string) (string, error) {
@@ -111,42 +171,62 @@ func randomCredential(prefix string) (string, error) {
 	return prefix + "-" + hex.EncodeToString(buf), nil
 }
 
-func (m *Manager) serve(key string, entry *endpointEntry) {
+func (m *Manager) serve(ln net.Listener) {
 	defer m.wg.Done()
 	for {
-		conn, err := entry.listener.Accept()
+		conn, err := ln.Accept()
 		if err != nil {
 			m.mu.Lock()
-			stopping := entry.stopping
+			stopping := m.stopped
 			m.mu.Unlock()
 			if !stopping {
-				log.Printf("localproxy: accept error for %s: %v", entry.upstream.Server, err)
+				log.Printf("localproxy: accept error: %v", err)
 			}
 			return
 		}
-		m.mu.Lock()
-		entry.active++
-		entry.lastUsed = time.Now()
+		m.activeConns.Add(1)
+		m.totalConns.Add(1)
 		m.wg.Add(1)
-		m.mu.Unlock()
 		go func() {
 			defer m.wg.Done()
+			defer m.activeConns.Add(-1)
 			defer conn.Close()
-			if err := handleSOCKS5Client(conn, entry.upstream, entry.localUsername, entry.localPassword); err != nil {
+			if err := handleSOCKS5ClientResolved(conn, m.resolveUpstream, true, &m.bytesRelayed); err != nil {
 				if strings.Contains(err.Error(), "invalid socks5 credentials") || strings.Contains(err.Error(), "no acceptable socks5 auth method") {
 					m.RecordAuthFailure(err)
 				} else if strings.Contains(err.Error(), "upstream") || strings.Contains(err.Error(), "dial") || strings.Contains(err.Error(), "connect") {
 					m.RecordUpstreamFailure(err)
 				}
 			}
-			m.mu.Lock()
-			if entry.active > 0 {
-				entry.active--
-			}
-			entry.lastUsed = time.Now()
-			m.mu.Unlock()
 		}()
 	}
+}
+
+func (m *Manager) resolveUpstream(user, pass string) (models.ProxyConfig, bool, func()) {
+	m.mu.Lock()
+	entry, ok := m.byUser[user]
+	if !ok || entry.stopping {
+		m.mu.Unlock()
+		return models.ProxyConfig{}, false, nil
+	}
+	if subtle.ConstantTimeCompare([]byte(pass), []byte(entry.localPassword)) != 1 {
+		m.mu.Unlock()
+		return models.ProxyConfig{}, false, nil
+	}
+	entry.active++
+	entry.lastUsed = time.Now()
+	upstream := entry.upstream
+	m.mu.Unlock()
+
+	release := func() {
+		m.mu.Lock()
+		if entry.active > 0 {
+			entry.active--
+		}
+		entry.lastUsed = time.Now()
+		m.mu.Unlock()
+	}
+	return upstream, true, release
 }
 
 func (m *Manager) reaper() {
@@ -175,7 +255,7 @@ func (m *Manager) pruneIdle() {
 			continue
 		}
 		entry.stopping = true
-		_ = entry.listener.Close()
+		delete(m.byUser, entry.localUsername)
 		delete(m.endpoints, key)
 	}
 }
@@ -184,12 +264,18 @@ func (m *Manager) Stop() {
 	m.stopOnce.Do(func() {
 		close(m.stopCh)
 		m.mu.Lock()
+		m.stopped = true
+		ln := m.listener
+		m.listener = nil
 		for key, entry := range m.endpoints {
 			entry.stopping = true
-			_ = entry.listener.Close()
+			delete(m.byUser, entry.localUsername)
 			delete(m.endpoints, key)
 		}
 		m.mu.Unlock()
+		if ln != nil {
+			_ = ln.Close()
+		}
 		m.wg.Wait()
 	})
 }
@@ -229,6 +315,11 @@ func (m *Manager) Stats() models.LocalProxyGatewayStats {
 	defer m.mu.Unlock()
 	return models.LocalProxyGatewayStats{
 		ActiveEndpoints:   len(m.endpoints),
+		ActiveConnections: m.activeConns.Load(),
+		TotalConnections:  m.totalConns.Load(),
+		BytesRelayed:      m.bytesRelayed.Load(),
+		ListenerAddr:      m.listenerAddr,
+		Multiplexed:       true,
 		EndpointCreations: m.endpointCreations,
 		EndpointReuses:    m.endpointReuses,
 		AuthFailures:      m.authFailures,
@@ -241,7 +332,7 @@ func (m *Manager) EndpointAddr(cfg models.ProxyConfig) string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if entry, ok := m.endpoints[upstreamKey(cfg)]; ok && !entry.stopping {
-		return entry.addr
+		return m.listenerAddr
 	}
 	return ""
 }

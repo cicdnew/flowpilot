@@ -73,8 +73,13 @@ func (r *Runner) getPoolForProxy(proxyConfig models.ProxyConfig) *BrowserPool {
 }
 
 func formatProxyAddress(proxyConfig models.ProxyConfig) string {
-	if proxyConfig.Protocol != "" && proxyConfig.Protocol != models.ProxyHTTP {
-		return string(proxyConfig.Protocol) + "://" + proxyConfig.Server
+	proto := proxyConfig.Protocol
+	if proto == models.ProxySOCKS5H {
+		// Chromium resolves DNS remotely for socks5:// and rejects socks5h:// on some builds.
+		proto = models.ProxySOCKS5
+	}
+	if proto != "" && proto != models.ProxyHTTP {
+		return string(proto) + "://" + proxyConfig.Server
 	}
 	return proxyConfig.Server
 }

@@ -117,7 +117,8 @@ func (m *ManualBrowserManager) Launch(parentCtx context.Context, input models.Ma
 	_ = m.Stop()
 
 	effectiveProxy := input.Proxy
-	if m.localProxy != nil && input.Proxy.Server != "" {
+	hasAuth := input.Proxy.Username != "" || input.Proxy.Password != ""
+	if m.localProxy != nil && input.Proxy.Server != "" && hasAuth {
 		if ep, epErr := m.localProxy.Endpoint(input.Proxy); epErr == nil {
 			effectiveProxy = ep
 		}

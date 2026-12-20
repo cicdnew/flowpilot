@@ -8,14 +8,30 @@ import (
 	"log"
 	"net/url"
 	"strings"
+	"sync/atomic"
 
 	libsql "github.com/tursodatabase/libsql-go"
 )
 
 // DB wraps the SQLite connections.
 type DB struct {
-	conn     *sql.DB // write-only connection
-	readConn *sql.DB // read-only connection for concurrent queries
+	conn         *sql.DB // write-only connection
+	readConn     *sql.DB // read-only connection for concurrent queries
+	proxyVersion atomic.Uint64
+}
+
+// ProxyVersion returns a monotonically increasing version bumped on every proxy mutation.
+func (db *DB) ProxyVersion() uint64 {
+	if db == nil {
+		return 0
+	}
+	return db.proxyVersion.Load()
+}
+
+func (db *DB) bumpProxyVersion() {
+	if db != nil {
+		db.proxyVersion.Add(1)
+	}
 }
 
 // Reader returns the read-only connection for concurrent queries.
@@ -308,6 +324,11 @@ func (db *DB) migrate() error {
 		username TEXT DEFAULT '',
 		password TEXT DEFAULT '',
 		geo TEXT DEFAULT '',
+		city TEXT DEFAULT '',
+		proxy_type TEXT DEFAULT '',
+		provider_id TEXT DEFAULT '',
+		provider_name TEXT DEFAULT '',
+		exit_ip TEXT DEFAULT '',
 		status TEXT DEFAULT 'unknown' CHECK(status IN ('unknown','healthy','unhealthy')),
 		latency INTEGER DEFAULT 0,
 		success_rate REAL DEFAULT 0.0,
@@ -315,6 +336,40 @@ func (db *DB) migrate() error {
 		max_requests_per_minute INTEGER DEFAULT 0,
 		last_checked DATETIME,
 		created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+	);
+
+	CREATE TABLE IF NOT EXISTS proxy_providers (
+		id TEXT PRIMARY KEY,
+		preset_id TEXT NOT NULL,
+		name TEXT NOT NULL,
+		category TEXT DEFAULT '',
+		setup_mode TEXT NOT NULL,
+		enabled INTEGER DEFAULT 1,
+		auth_type TEXT DEFAULT '',
+		auth_header_name TEXT DEFAULT '',
+		auth_query_param TEXT DEFAULT '',
+		api_url TEXT DEFAULT '',
+		api_key TEXT DEFAULT '',
+		username TEXT DEFAULT '',
+		password TEXT DEFAULT '',
+		gateway_host TEXT DEFAULT '',
+		gateway_port INTEGER DEFAULT 0,
+		protocol TEXT DEFAULT 'http',
+		proxy_type TEXT DEFAULT '',
+		country TEXT DEFAULT '',
+		city TEXT DEFAULT '',
+		session_count INTEGER DEFAULT 1,
+		session_ttl TEXT DEFAULT '',
+		response_format TEXT DEFAULT 'auto',
+		http_method TEXT DEFAULT 'GET',
+		request_body TEXT DEFAULT '',
+		auto_sync_minutes INTEGER DEFAULT 0,
+		custom_template TEXT DEFAULT '',
+		last_sync_at DATETIME,
+		last_sync_count INTEGER DEFAULT 0,
+		last_error TEXT DEFAULT '',
+		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+		updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
 	);
 
 	CREATE TABLE IF NOT EXISTS proxy_routing_presets (

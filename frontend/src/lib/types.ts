@@ -167,6 +167,11 @@ export interface Proxy {
   username?: string;
   password?: string;
   geo?: string;
+  city?: string;
+  proxyType?: string;
+  providerId?: string;
+  providerName?: string;
+  exitIp?: string;
   status: string;
   latency: number;
   successRate: number;
@@ -179,6 +184,154 @@ export interface Proxy {
   localAuthEnabled?: boolean;
   activeLocalUsers?: number;
   activeReservations?: number;
+}
+
+export type ProxyMode = 'auto' | 'gateway' | 'direct';
+export type ProxyRotationStrategy = 'weighted_best' | 'round_robin' | 'random' | 'least_used' | 'lowest_latency';
+export type ProviderSetupMode = 'api_sync' | 'gateway_template' | 'api_or_manual';
+
+export interface ProxyProviderPreset {
+  id: string;
+  name: string;
+  website: string;
+  category: string;
+  tier: string;
+  startingPrice: string;
+  protocols: string[];
+  proxyTypes: string[];
+  setupMode: ProviderSetupMode;
+  authType: string;
+  authHeaderName?: string;
+  authQueryParam?: string;
+  apiEndpoint?: string;
+  apiDocsUrl?: string;
+  httpMethod?: string;
+  requestBody?: string;
+  responseFormat?: string;
+  gatewayHost?: string;
+  gatewayPort?: number;
+  gatewayProtocol?: string;
+  usernameTemplate?: string;
+  supportsGeo: boolean;
+  supportsSticky: boolean;
+  supportsRotating: boolean;
+  supportsFreeTier: boolean;
+  supportsApi: boolean;
+  verifiedEndpoint: boolean;
+  featured?: boolean;
+  oneClickZeroKey?: boolean;
+  highlights?: string;
+  setupHint?: string;
+}
+
+export interface ProxyProviderView {
+  id: string;
+  presetId: string;
+  name: string;
+  category?: string;
+  setupMode: string;
+  enabled: boolean;
+  authType?: string;
+  authHeaderName?: string;
+  authQueryParam?: string;
+  apiUrl?: string;
+  apiKey?: string;
+  username?: string;
+  password?: string;
+  gatewayHost?: string;
+  gatewayPort?: number;
+  protocol?: string;
+  proxyType?: string;
+  country?: string;
+  city?: string;
+  sessionCount?: number;
+  sessionTtl?: string;
+  responseFormat?: string;
+  httpMethod?: string;
+  requestBody?: string;
+  autoSyncMinutes?: number;
+  customTemplate?: string;
+  lastSyncAt?: string;
+  lastSyncCount?: number;
+  lastError?: string;
+  createdAt: string;
+  updatedAt: string;
+  hasApiKey: boolean;
+  hasUsername: boolean;
+  hasPassword: boolean;
+  totalProxies: number;
+  healthyProxies: number;
+}
+
+export interface ProxyProviderInput {
+  id?: string;
+  presetId: string;
+  name?: string;
+  setupMode?: string;
+  enabled?: boolean;
+  authType?: string;
+  authHeaderName?: string;
+  authQueryParam?: string;
+  apiUrl?: string;
+  apiKey?: string;
+  username?: string;
+  password?: string;
+  gatewayHost?: string;
+  gatewayPort?: number;
+  protocol?: string;
+  proxyType?: string;
+  country?: string;
+  city?: string;
+  sessionCount?: number;
+  sessionTtl?: string;
+  responseFormat?: string;
+  httpMethod?: string;
+  requestBody?: string;
+  autoSyncMinutes?: number;
+  customTemplate?: string;
+}
+
+export interface ProviderSyncResult {
+  providerId: string;
+  providerName: string;
+  fetched: number;
+  added: number;
+  updated: number;
+  skipped: number;
+  durationMs: number;
+  syncedAt: string;
+  error?: string;
+}
+
+export interface ProviderTestResult {
+  ok: boolean;
+  latencyMs: number;
+  exitIp?: string;
+  country?: string;
+  sampleProxy?: string;
+  proxyCount?: number;
+  message?: string;
+  error?: string;
+}
+
+export interface ProxyEngineSettings {
+  proxyMode: ProxyMode;
+  strategy: ProxyRotationStrategy;
+  healthCheckUrl: string;
+  healthCheckInterval: number;
+  healthCheckConcurrency: number;
+  maxFailures: number;
+  cooldownSeconds: number;
+  autoRotateOnFail: boolean;
+  autoSyncEnabled: boolean;
+}
+
+export interface ProxyProviderCatalogStats {
+  total: number;
+  zeroKey: number;
+  apiSync: number;
+  gateway: number;
+  categories: Record<string, number>;
 }
 
 export interface RuntimeConfig {
@@ -226,6 +379,11 @@ export interface ProxyRoutingPreset {
 
 export interface LocalProxyGatewayStats {
   activeEndpoints: number;
+  activeConnections?: number;
+  totalConnections?: number;
+  bytesRelayed?: number;
+  listenerAddr?: string;
+  multiplexed?: boolean;
   endpointCreations: number;
   endpointReuses: number;
   authFailures: number;

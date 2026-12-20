@@ -21,14 +21,16 @@ import (
 	"flowpilot/internal/logs"
 	"flowpilot/internal/models"
 	"flowpilot/internal/monitoring"
+	"flowpilot/internal/plugin"
 
 	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/fetch"
 	"github.com/chromedp/cdproto/network"
+	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/chromedp"
 )
 
-const defaultTimeout = 30 * time.Second
+const defaultTimeout = 60 * time.Second
 
 const logTaskLog = "task log"
 
@@ -135,17 +137,24 @@ type resolvedLoggingPolicy struct {
 }
 
 type Runner struct {
-	screenshotDir string
-	allowEval     atomic.Bool
-	forceHeadless atomic.Bool
-	exec          Executor
-	debugCtrl     *debugController
+	screenshotDir       string
+	allowEval           atomic.Bool
+	headless            atomic.Bool
+	processPerTask      atomic.Bool
+	seedIsolatedHistory atomic.Bool
+	seedFullProfile     atomic.Bool
+	activeIsolated      atomic.Int64
+	exec                Executor
+	debugCtrl           *debugController
+	plugins             atomic.Pointer[plugin.Registry]
 
 	mu                   sync.Mutex
 	captchaSolver        captcha.Solver
 	pool                 *BrowserPool
 	proxyPools           map[string]*BrowserPool
 	localProxyManager    *localproxy.Manager
+	proxyMode            models.ProxyMode
+	profileStore         *ProfileStore
 	defaultLoggingPolicy models.TaskLoggingPolicy
 
 	monitor *monitoring.Monitor
@@ -159,13 +168,53 @@ func NewRunner(screenshotDir string) (*Runner, error) {
 	}
 	r := &Runner{screenshotDir: screenshotDir, exec: chromeExecutor{}}
 	r.allowEval.Store(false)
+	r.seedIsolatedHistory.Store(true)
+	r.seedFullProfile.Store(false)
 	r.debugCtrl = newDebugController()
 	return r, nil
 }
 
-// SetForceHeadless enforces headless mode on all tasks when enabled.
-func (r *Runner) SetForceHeadless(force bool) {
-	r.forceHeadless.Store(force)
+// SetHeadless configures process-level headless execution (e.g. for server agents).
+func (r *Runner) SetHeadless(headless bool) {
+	r.headless.Store(headless)
+}
+
+// IsHeadless reports whether the runner launches Chrome in headless mode.
+func (r *Runner) IsHeadless() bool {
+	return r.headless.Load()
+}
+
+// SetProcessPerTask configures launching an isolated Chromium OS process for every task.
+func (r *Runner) SetProcessPerTask(enabled bool) {
+	r.processPerTask.Store(enabled)
+}
+
+// IsProcessPerTask reports whether each task launches an isolated Chromium process.
+func (r *Runner) IsProcessPerTask() bool {
+	return r.processPerTask.Load()
+}
+
+// ActiveIsolatedBrowsers returns the count of isolated task browser processes currently running.
+func (r *Runner) ActiveIsolatedBrowsers() int {
+	return int(r.activeIsolated.Load())
+}
+
+// SetProfileStore attaches the manual/imported browser profile store used to seed isolated processes.
+func (r *Runner) SetProfileStore(store *ProfileStore) {
+	r.mu.Lock()
+	r.profileStore = store
+	r.mu.Unlock()
+}
+
+// SetSeedConfig toggles default history and full-profile seeding for isolated Chrome processes.
+func (r *Runner) SetSeedConfig(history, fullProfile bool) {
+	r.seedIsolatedHistory.Store(history)
+	r.seedFullProfile.Store(fullProfile)
+}
+
+// SeedConfig returns whether isolated processes seed history and/or full Chrome profiles by default.
+func (r *Runner) SeedConfig() (bool, bool) {
+	return r.seedIsolatedHistory.Load(), r.seedFullProfile.Load()
 }
 
 // SetCaptchaSolver sets the CAPTCHA solver used by solve_captcha steps.
@@ -195,6 +244,51 @@ func (r *Runner) SetLocalProxyManager(m *localproxy.Manager) {
 	r.mu.Lock()
 	r.localProxyManager = m
 	r.mu.Unlock()
+}
+
+// SetProxyMode configures native direct vs local multiplexed gateway routing.
+func (r *Runner) SetProxyMode(mode models.ProxyMode) {
+	r.mu.Lock()
+	switch mode {
+	case models.ProxyModeAuto, models.ProxyModeGateway, models.ProxyModeDirect:
+		r.proxyMode = mode
+	default:
+		r.proxyMode = models.ProxyModeAuto
+	}
+	r.mu.Unlock()
+}
+
+func (r *Runner) ProxyMode() models.ProxyMode {
+	r.mu.Lock()
+	mode := r.proxyMode
+	r.mu.Unlock()
+	if mode == "" {
+		return models.ProxyModeAuto
+	}
+	return mode
+}
+
+func (r *Runner) resolveEffectiveProxy(upstream models.ProxyConfig, localMgr *localproxy.Manager, result *models.TaskResult) models.ProxyConfig {
+	if upstream.Server == "" {
+		return upstream
+	}
+	mode := r.ProxyMode()
+	hasAuth := upstream.Username != "" || upstream.Password != ""
+	// Native Chrome direct path for unauthenticated proxies eliminates local relay & CDP Fetch overhead.
+	if mode == models.ProxyModeDirect || (mode == models.ProxyModeAuto && !hasAuth) {
+		return upstream
+	}
+	if localMgr == nil {
+		return upstream
+	}
+	localProxy, err := localMgr.Endpoint(upstream)
+	if err != nil {
+		if result != nil {
+			r.addLog(result, "warn", fmt.Sprintf("local proxy endpoint unavailable, using upstream proxy directly: %v", err))
+		}
+		return upstream
+	}
+	return localProxy
 }
 
 func (r *Runner) SetDefaultLoggingPolicy(policy models.TaskLoggingPolicy) {
@@ -256,40 +350,155 @@ func (r *Runner) resolveLoggingPolicy(task models.Task) resolvedLoggingPolicy {
 	return resolved
 }
 
-// acquireBrowserContext resolves a browser context either from a pool or by
-// creating a new allocator. The caller must call the returned cancel func.
-func (r *Runner) acquireBrowserContext(ctx context.Context, effectiveProxy models.ProxyConfig, headless bool, basePool *BrowserPool, result *models.TaskResult, start time.Time) (context.Context, context.CancelFunc, error) {
-	pool, err := r.getPoolForProxy(ctx, effectiveProxy)
-	if err != nil {
-		result.Duration = time.Since(start)
-		result.Error = fmt.Sprintf("resolve browser pool: %v", err)
-		r.addLog(result, "error", result.Error)
-		return nil, nil, err
+func (r *Runner) isChromeExecutor() bool {
+	_, ok := r.exec.(chromeExecutor)
+	return ok
+}
+
+func (r *Runner) acquireIsolatedBrowserContext(ctx context.Context, effectiveProxy models.ProxyConfig, basePool *BrowserPool) (context.Context, context.CancelFunc, error) {
+	browserCtx, _, cancel, err := r.acquireIsolatedBrowserContextWithSeed(ctx, models.Task{}, effectiveProxy, basePool)
+	return browserCtx, cancel, err
+}
+
+func (r *Runner) acquireIsolatedBrowserContextWithSeed(ctx context.Context, task models.Task, effectiveProxy models.ProxyConfig, basePool *BrowserPool) (context.Context, *ProfileSeedPayload, context.CancelFunc, error) {
+	var opts []chromedp.ExecAllocatorOption
+	if basePool != nil {
+		opts = basePool.Options()
+	} else {
+		opts = DefaultAllocatorOptions(r.headless.Load())
 	}
-	if pool != nil {
+	if effectiveProxy.Server != "" {
+		opts = append(opts, chromedp.ProxyServer(formatProxyAddress(effectiveProxy)))
+	}
+
+	var seedPayload *ProfileSeedPayload
+	var seedUserDataDir string
+	r.mu.Lock()
+	store := r.profileStore
+	r.mu.Unlock()
+	if store != nil && !task.SkipHistorySeed && (r.seedIsolatedHistory.Load() || r.seedFullProfile.Load()) {
+		tmpDir, err := os.MkdirTemp("", "flowpilot-seed-*")
+		if err != nil {
+			return nil, nil, nil, fmt.Errorf("create seed temp dir: %w", err)
+		}
+		payload, err := store.MaterializeSeed(task.BrowserProfileID, tmpDir, r.seedIsolatedHistory.Load(), r.seedFullProfile.Load())
+		if err != nil {
+			_ = os.RemoveAll(tmpDir)
+			return nil, nil, nil, fmt.Errorf("prepare browser profile seed: %w", err)
+		}
+		if payload != nil {
+			seedPayload = payload
+			seedUserDataDir = tmpDir
+			opts = append(opts, chromedp.UserDataDir(seedUserDataDir))
+		} else {
+			_ = os.RemoveAll(tmpDir)
+		}
+	}
+
+	r.activeIsolated.Add(1)
+	allocCtx, execCancel := chromedp.NewExecAllocator(ctx, withAutomationFlags(opts)...)
+	browserCtx, browserCancel := newBrowserContext(allocCtx)
+	var once sync.Once
+	cleanup := func() {
+		once.Do(func() {
+			browserCancel()
+			execCancel()
+			if seedUserDataDir != "" {
+				_ = os.RemoveAll(seedUserDataDir)
+			}
+			r.activeIsolated.Add(-1)
+		})
+	}
+	if r.isChromeExecutor() {
+		if err := warmBrowserContext(ctx, browserCtx); err != nil {
+			cleanup()
+			return nil, nil, nil, err
+		}
+	}
+	return browserCtx, seedPayload, cleanup, nil
+}
+
+// acquireBrowserContext resolves a browser context either from a pool or by
+// creating an isolated allocator. The caller must call the returned cancel func.
+func (r *Runner) acquireBrowserContext(ctx context.Context, isolated bool, effectiveProxy models.ProxyConfig, basePool *BrowserPool, result *models.TaskResult, start time.Time) (context.Context, context.CancelFunc, bool, error) {
+	browserCtx, _, cancel, sharedMultiTab, err := r.acquireTaskBrowserContext(ctx, models.Task{IsolatedBrowser: isolated}, effectiveProxy, basePool, result, start)
+	return browserCtx, cancel, sharedMultiTab, err
+}
+
+func (r *Runner) acquireTaskBrowserContext(ctx context.Context, task models.Task, effectiveProxy models.ProxyConfig, basePool *BrowserPool, result *models.TaskResult, start time.Time) (context.Context, *ProfileSeedPayload, context.CancelFunc, bool, error) {
+	if task.IsolatedBrowser || r.processPerTask.Load() {
+		browserCtx, seedPayload, cancel, err := r.acquireIsolatedBrowserContextWithSeed(ctx, task, effectiveProxy, basePool)
+		if err != nil {
+			result.Duration = time.Since(start)
+			result.Error = fmt.Sprintf("launch isolated browser: %v", err)
+			r.addLog(result, "error", result.Error)
+			return nil, nil, nil, false, err
+		}
+		if effectiveProxy.Server != "" {
+			r.addLog(result, "info", fmt.Sprintf("isolated Chrome process via proxy %s", effectiveProxy.Server))
+		} else {
+			r.addLog(result, "info", "isolated Chrome process launched")
+		}
+		if seedPayload != nil {
+			r.addLog(result, "info", fmt.Sprintf("seeded isolated Chrome process from profile %s", seedPayload.ProfileID))
+		}
+		return browserCtx, seedPayload, cancel, false, nil
+	}
+	if pool := r.getPoolForProxy(effectiveProxy); pool != nil {
 		browserCtx, poolRelease, err := pool.Acquire(ctx)
 		if err != nil {
 			result.Duration = time.Since(start)
 			result.Error = fmt.Sprintf("acquire browser from pool: %v", err)
 			r.addLog(result, "error", result.Error)
-			return nil, nil, err
+			return nil, nil, nil, false, err
 		}
 		if effectiveProxy.Server != "" {
 			r.addLog(result, "info", fmt.Sprintf("using proxy browser pool for %s", effectiveProxy.Server))
 		} else if basePool != nil {
 			r.addLog(result, "info", "using shared browser pool")
 		}
-		return browserCtx, func() { poolRelease() }, nil
+		sharedMultiTab := pool.Config().MaxTabs > 1
+		taskTabCtx, cancelTaskTab := context.WithCancel(browserCtx)
+		stopWatchingTask := context.AfterFunc(ctx, cancelTaskTab)
+		return taskTabCtx, nil, func() {
+			stopWatchingTask()
+			cancelTaskTab()
+			poolRelease()
+		}, sharedMultiTab, nil
 	}
-	allocCtx, allocCancel := r.createAllocator(ctx, effectiveProxy, headless)
-	browserCtx, browserCancel := chromedp.NewContext(allocCtx)
-	return browserCtx, func() { browserCancel(); allocCancel() }, nil
+	allocCtx, allocCancel := r.createAllocator(ctx, effectiveProxy)
+	browserCtx, browserCancel := newBrowserContext(allocCtx)
+	cleanup := func() {
+		browserCancel()
+		allocCancel()
+	}
+	if r.isChromeExecutor() {
+		if err := warmBrowserContext(ctx, browserCtx); err != nil {
+			cleanup()
+			result.Duration = time.Since(start)
+			result.Error = fmt.Sprintf("launch browser: %v", err)
+			r.addLog(result, "error", result.Error)
+			return nil, nil, nil, false, err
+		}
+	}
+	return browserCtx, nil, cleanup, false, nil
+}
+
+func browserProcessPID(ctx context.Context) int {
+	c := chromedp.FromContext(ctx)
+	if c == nil || c.Browser == nil {
+		return 0
+	}
+	if proc := c.Browser.Process(); proc != nil {
+		return proc.Pid
+	}
+	return 0
 }
 
 // setupNetworkLogging configures network logging if enabled (S3776)
-func (r *Runner) setupNetworkLogging(ctx context.Context, taskID string, policy resolvedLoggingPolicy, result *models.TaskResult) *logs.NetworkLogger {
+func (r *Runner) setupNetworkLogging(ctx context.Context, taskID string, policy resolvedLoggingPolicy, result *models.TaskResult) (*logs.NetworkLogger, error) {
 	if !policy.captureNetworkLogs {
-		return nil
+		return nil, nil
 	}
 
 	netLogger := logs.NewNetworkLogger(taskID)
@@ -306,10 +515,15 @@ func (r *Runner) setupNetworkLogging(ctx context.Context, taskID string, policy 
 		}
 	})
 
-	if err := chromedp.Run(ctx, network.Enable()); err != nil {
-		r.addLog(result, "warn", fmt.Sprintf("enable network logging: %v", err))
+	if r.isChromeExecutor() {
+		if err := chromedp.Run(ctx, network.Enable()); err != nil {
+			if c := chromedp.FromContext(ctx); c == nil || c.Browser == nil {
+				return netLogger, fmt.Errorf("launch browser for network logging: %w", err)
+			}
+			r.addLog(result, "warn", fmt.Sprintf("enable network logging: %v", err))
+		}
 	}
-	return netLogger
+	return netLogger, nil
 }
 
 // RunTask executes a single task with its own browser context and proxy.
@@ -317,9 +531,18 @@ func (r *Runner) RunTask(ctx context.Context, task models.Task) (result *models.
 	start := time.Now()
 	policy := r.resolveLoggingPolicy(task)
 	result = &models.TaskResult{
-		TaskID:        task.ID,
-		ExtractedData: make(map[string]string),
-		LogLimit:      policy.maxExecutionLogs,
+		TaskID:           task.ID,
+		ExtractedData:    make(map[string]string),
+		LogLimit:         policy.maxExecutionLogs,
+		AssignedProxy:    task.AssignedProxy,
+		AssignedProxyGeo: task.AssignedProxyGeo,
+	}
+	if result.AssignedProxy == "" && task.Proxy.Server != "" {
+		result.AssignedProxy = formatProxyAddress(task.Proxy)
+		if !strings.Contains(result.AssignedProxy, "://") {
+			result.AssignedProxy = "http://" + result.AssignedProxy
+		}
+		result.AssignedProxyGeo = task.Proxy.Geo
 	}
 
 	// Setup inline panic recovery to protect entire function execution (S3776)
@@ -346,29 +569,57 @@ func (r *Runner) RunTask(ctx context.Context, task models.Task) (result *models.
 	localProxyManager := r.localProxyManager
 	r.mu.Unlock()
 
-	effectiveProxy := task.Proxy
-	if localProxyManager != nil && task.Proxy.Server != "" {
-		if localProxy, err := localProxyManager.Endpoint(task.Proxy); err == nil {
-			effectiveProxy = localProxy
-		} else {
-			r.addLog(result, "warn", fmt.Sprintf("local proxy endpoint unavailable, using upstream proxy directly: %v", err))
-		}
-	}
+	effectiveProxy := r.resolveEffectiveProxy(task.Proxy, localProxyManager, result)
 
-	browserCtx, browserCancel, err = r.acquireBrowserContext(ctx, effectiveProxy, task.Headless, basePool, result, start)
+	var sharedMultiTab bool
+	var seedPayload *ProfileSeedPayload
+	browserCtx, seedPayload, browserCancel, sharedMultiTab, err = r.acquireTaskBrowserContext(ctx, task, effectiveProxy, basePool, result, start)
 	if err != nil {
 		return result, err
 	}
 	defer browserCancel()
 
-	netLogger := r.setupNetworkLogging(browserCtx, task.ID, policy, result)
+	netLogger, netErr := r.setupNetworkLogging(browserCtx, task.ID, policy, result)
+	if netErr != nil {
+		result.Duration = time.Since(start)
+		result.Error = netErr.Error()
+		r.addLog(result, "error", result.Error)
+		return result, netErr
+	}
 
-	if err := ClearCookies(browserCtx); err != nil {
-		r.addLog(result, "warn", fmt.Sprintf("clear cookies: %v", err))
+	isolatedProcess := task.IsolatedBrowser || r.processPerTask.Load()
+	if !isolatedProcess && !sharedMultiTab && r.isChromeExecutor() {
+		if err := ClearCookies(browserCtx); err != nil {
+			r.addLog(result, "warn", fmt.Sprintf("clear cookies: %v", err))
+			if c := chromedp.FromContext(browserCtx); c == nil || c.Browser == nil {
+				result.Duration = time.Since(start)
+				result.Error = fmt.Sprintf("launch browser: %v", err)
+				return result, err
+			}
+		}
+	}
+	if pid := browserProcessPID(browserCtx); pid > 0 {
+		result.BrowserPID = pid
+	}
+
+	if seedPayload != nil && r.isChromeExecutor() {
+		if len(seedPayload.Cookies) > 0 {
+			if err := applyPortableSeedCookies(browserCtx, seedPayload.Cookies); err != nil {
+				r.addLog(result, "warn", fmt.Sprintf("seed cookies: %v", err))
+			}
+		}
+		if len(seedPayload.LocalStorage) > 0 || len(seedPayload.SessionStorage) > 0 {
+			if err := registerOriginStorageSeed(browserCtx, seedPayload); err != nil {
+				r.addLog(result, "warn", fmt.Sprintf("seed storage: %v", err))
+			}
+		}
 	}
 
 	if effectiveProxy.Username != "" {
 		if err := r.setupProxyAuth(browserCtx, effectiveProxy); err != nil {
+			if pid := browserProcessPID(browserCtx); pid > 0 {
+				result.BrowserPID = pid
+			}
 			result.Duration = time.Since(start)
 			result.Error = fmt.Sprintf("proxy auth setup failed: %v", err)
 			r.addLog(result, "error", result.Error)
@@ -376,12 +627,16 @@ func (r *Runner) RunTask(ctx context.Context, task models.Task) (result *models.
 		}
 	}
 
-	if err := r.runSteps(browserCtx, task, task.Steps, result, netLogger, policy); err != nil {
+	runErr := r.runSteps(browserCtx, task, task.Steps, result, netLogger, policy)
+	if pid := browserProcessPID(browserCtx); pid > 0 {
+		result.BrowserPID = pid
+	}
+	if runErr != nil {
 		if netLogger != nil {
 			result.NetworkLogs = netLogger.Logs()
 		}
 		result.Duration = time.Since(start)
-		return result, err
+		return result, runErr
 	}
 
 	if netLogger != nil {
@@ -394,48 +649,16 @@ func (r *Runner) RunTask(ctx context.Context, task models.Task) (result *models.
 }
 
 // createAllocator builds a chromedp allocator with safe option copying and optional proxy.
-func (r *Runner) createAllocator(ctx context.Context, proxyConfig models.ProxyConfig, headless bool) (context.Context, context.CancelFunc) {
-	opts := make([]chromedp.ExecAllocatorOption, len(chromedp.DefaultExecAllocatorOptions))
-	copy(opts, chromedp.DefaultExecAllocatorOptions[:])
-
-	useHeadless := headless
-	if r.forceHeadless.Load() {
-		useHeadless = true
-	}
-
-	if useHeadless {
-		opts = append(opts, chromedp.Headless)
-	} else {
-		opts = append(opts, chromedp.Flag("headless", false))
-	}
-	opts = append(opts,
-		chromedp.DisableGPU,
-		chromedp.Flag("disable-dev-shm-usage", true),
-		chromedp.Flag("js-flags", "--max-old-space-size=512"),
-		chromedp.Flag("disable-background-networking", true),
-		chromedp.Flag("disable-default-apps", true),
-		chromedp.Flag("disable-extensions", true),
-		chromedp.Flag("disable-sync", true),
-		chromedp.Flag("disable-translate", true),
-		chromedp.Flag("no-first-run", true),
-		chromedp.Flag("disable-background-timer-throttling", true),
-		chromedp.Flag("disable-renderer-backgrounding", true),
-		chromedp.Flag("disable-backgrounding-occluded-windows", true),
-	)
+func (r *Runner) createAllocator(ctx context.Context, proxyConfig models.ProxyConfig) (context.Context, context.CancelFunc) {
+	opts := DefaultAllocatorOptions(r.headless.Load())
 
 	if proxyConfig.Server != "" {
-		proxyAddr := proxyConfig.Server
-		if proxyConfig.Protocol != "" && proxyConfig.Protocol != models.ProxyHTTP {
-			proxyAddr = string(proxyConfig.Protocol) + "://" + proxyConfig.Server
-		}
-		opts = append(opts, chromedp.ProxyServer(proxyAddr))
+		opts = append(opts, chromedp.ProxyServer(formatProxyAddress(proxyConfig)))
 	}
 
-	return chromedp.NewExecAllocator(ctx, opts...)
+	return chromedp.NewExecAllocator(ctx, withAutomationFlags(opts)...)
 }
 
-// runSteps executes task steps using a program-counter (PC) based approach
-// to support conditional logic, loops, and goto jumps.
 func (r *Runner) runSteps(browserCtx context.Context, task models.Task, steps []models.TaskStep, result *models.TaskResult, netLogger *logs.NetworkLogger, policy resolvedLoggingPolicy) error {
 	var stepLogger *logs.StepLogger
 	if policy.captureStepLogs {
@@ -601,13 +824,13 @@ func (r *Runner) runSteps(browserCtx context.Context, task models.Task, steps []
 		}
 		stepCtx, stepCancel := context.WithTimeout(browserCtx, timeout)
 		stepStart := time.Now()
-		err := r.executeStep(stepCtx, step, result)
-		durationMs := time.Since(stepStart).Milliseconds()
+		err := r.runPluginStep(stepCtx, pc, step, result)
+		stepDuration := time.Since(stepStart)
+		durationMs := stepDuration.Milliseconds()
 		stepCancel()
 
-		// Record step duration to monitor
 		if r.monitor != nil {
-			r.monitor.RecordStepDuration(durationMs)
+			r.monitor.RecordStep(result.TaskID, string(step.Action), pc, stepDuration, err)
 		}
 
 		if stepLogger != nil {
@@ -694,6 +917,67 @@ func (r *Runner) runSteps(browserCtx context.Context, task models.Task, steps []
 		pc++
 	}
 	return nil
+}
+
+func applyPortableSeedCookies(ctx context.Context, cookies []models.BrowserCookieEntry) error {
+	params := make([]*network.CookieParam, 0, len(cookies))
+	for _, c := range cookies {
+		if c.Name == "" || c.Domain == "" {
+			continue
+		}
+		path := c.Path
+		if path == "" {
+			path = "/"
+		}
+		p := &network.CookieParam{
+			Name:     c.Name,
+			Value:    c.Value,
+			Domain:   c.Domain,
+			Path:     path,
+			Secure:   c.Secure,
+			HTTPOnly: c.HTTPOnly,
+			SameSite: network.CookieSameSite(c.SameSite),
+		}
+		if c.Expires > 0 {
+			exp := cdp.TimeSinceEpoch(time.Unix(int64(c.Expires), 0))
+			p.Expires = &exp
+		}
+		params = append(params, p)
+	}
+	if len(params) == 0 {
+		return nil
+	}
+	return chromedp.Run(ctx, network.SetCookies(params))
+}
+
+func registerOriginStorageSeed(ctx context.Context, seed *ProfileSeedPayload) error {
+	type originSeed struct {
+		LS map[string]string `json:"ls,omitempty"`
+		SS map[string]string `json:"ss,omitempty"`
+	}
+	origins := make(map[string]originSeed)
+	for origin, kv := range seed.LocalStorage {
+		entry := origins[origin]
+		entry.LS = kv
+		origins[origin] = entry
+	}
+	for origin, kv := range seed.SessionStorage {
+		entry := origins[origin]
+		entry.SS = kv
+		origins[origin] = entry
+	}
+	if len(origins) == 0 {
+		return nil
+	}
+	payload, err := json.Marshal(origins)
+	if err != nil {
+		return err
+	}
+	script := `(function(origins){try{var cur=window.location.origin;var e=origins[cur];if(!e)return;window.__fpSeededOrigins=window.__fpSeededOrigins||{};if(window.__fpSeededOrigins[cur])return;window.__fpSeededOrigins[cur]=true;if(e.ls){for(var k in e.ls){if(localStorage.getItem(k)===null)localStorage.setItem(k,e.ls[k]);}}if(e.ss){for(var k in e.ss){if(sessionStorage.getItem(k)===null)sessionStorage.setItem(k,e.ss[k]);}}}catch(err){}})(` + string(payload) + `);`
+	return chromedp.Run(ctx, chromedp.ActionFunc(func(execCtx context.Context) error {
+		_, err := page.AddScriptToEvaluateOnNewDocument(script).Do(execCtx)
+		return err
+	}))
 }
 
 func (r *Runner) handleProxyAuthRequired(ctx context.Context, requestID fetch.RequestID, proxyConfig models.ProxyConfig) {

@@ -1,7 +1,9 @@
 <script lang="ts">
   import { createEventDispatcher } from 'svelte';
   import { CreateRepeatedTask } from '../../wailsjs/go/main/App';
-  import type { TaskStep, ProxyConfig, TaskLoggingPolicy } from '../lib/types';
+  import { models } from '../../wailsjs/go/models';
+  import BrowserProfileSelect from './BrowserProfileSelect.svelte';
+  import type { TaskStep, ProxyConfig, ProxyRoutingFallback, TaskLoggingPolicy } from '../lib/types';
 
   export let visible = false;
 
@@ -21,10 +23,15 @@
   
   let priority = 5;
   let autoStart = true;
+  let isolatedProcess = true;
+  let uniqueProxyPerTask = true;
+  let browserProfileId = '';
+  let skipHistorySeed = false;
+  let proxyCountry = '';
+  let proxyFallback: ProxyRoutingFallback = 'strict';
   let tags = '';
   let timeout = 0;
-  let headless = true;
-  
+
   let errorMessage = '';
   let isSubmitting = false;
 
@@ -90,30 +97,35 @@
       };
 
       const tagsArray = tags.split(',').map(t => t.trim()).filter(t => t);
+      const normalizedGeo = proxyCountry.trim().toUpperCase();
       const proxyConfig: ProxyConfig = {
         server: '',
         protocol: 'http',
         username: '',
         password: '',
-        geo: '',
-        fallback: 'strict'
+        geo: normalizedGeo,
+        fallback: proxyFallback,
+        unique: uniqueProxyPerTask,
       };
 
-      const loggingPolicy: TaskLoggingPolicy | null = null;
+      const loggingPolicy: TaskLoggingPolicy | undefined = undefined;
 
-      await CreateRepeatedTask({
+      await CreateRepeatedTask(models.RepeatTaskInput.createFrom({
         name,
         url,
         steps,
         repeat: repeatConfig,
         proxy: proxyConfig,
+        uniqueProxyPerTask,
+        isolatedProcess: isolatedProcess || uniqueProxyPerTask,
+        browserProfileId,
+        skipHistorySeed,
         priority,
         autoStart,
         tags: tagsArray,
         timeout,
-        loggingPolicy,
-        headless: headless
-      });
+        loggingPolicy
+      }));
 
       dispatch('success');
       resetForm();
@@ -138,14 +150,13 @@
     autoStart = true;
     tags = '';
     timeout = 0;
-    headless = true;
     errorMessage = '';
   }
 </script>
 
 {#if visible}
-  <div class="modal-overlay" on:click={() => dispatch('close')} on:keydown={(e) => e.key === 'Escape' && dispatch('close')}>
-    <div class="modal" on:click|stopPropagation on:keydown={(e) => e.key === 'Escape' && dispatch('close')}>
+  <div class="modal-overlay" role="button" tabindex="0" on:click={() => dispatch('close')} on:keydown={(e) => e.key === 'Escape' && dispatch('close')}>
+    <div class="modal" role="dialog" tabindex="-1" on:click|stopPropagation on:keydown={(e) => e.key === 'Escape' && dispatch('close')}>
       <div class="modal-header">
         <h2>Create Repeated Task</h2>
         <button class="close-btn" on:click={() => dispatch('close')}>&times;</button>
@@ -252,20 +263,41 @@
         </div>
 
         <div class="form-row">
+          <div class="form-group">
+            <label for="repeatProxyCountry">Proxy Country (blank = any healthy)</label>
+            <input id="repeatProxyCountry" type="text" bind:value={proxyCountry} placeholder="US (optional)" />
+          </div>
+          <div class="form-group">
+            <label for="repeatProxyFallback">Proxy Fallback</label>
+            <select id="repeatProxyFallback" bind:value={proxyFallback}>
+              <option value="strict">Strict</option>
+              <option value="any_healthy">Any Healthy</option>
+              <option value="direct">Direct</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="form-row">
           <div class="form-group checkbox-group">
             <label>
               <input type="checkbox" bind:checked={autoStart} />
               Auto-start tasks
             </label>
           </div>
-
           <div class="form-group checkbox-group">
             <label>
-              <input type="checkbox" bind:checked={headless} />
-              Headless mode
+              <input type="checkbox" bind:checked={isolatedProcess} />
+              1 Chrome process per task
+            </label>
+          </div>
+          <div class="form-group checkbox-group">
+            <label>
+              <input type="checkbox" bind:checked={uniqueProxyPerTask} />
+              1 unique proxy per process
             </label>
           </div>
         </div>
+        <BrowserProfileSelect bind:browserProfileId bind:skipHistorySeed disabled={isSubmitting} />
       </div>
 
       {#if errorMessage}

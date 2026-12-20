@@ -320,7 +320,7 @@ func TestCreateAllocatorWithoutProxy(t *testing.T) {
 	runner := &Runner{screenshotDir: t.TempDir(), exec: chromeExecutor{}}
 
 	ctx := context.Background()
-	allocCtx, allocCancel := runner.createAllocator(ctx, models.ProxyConfig{}, true)
+	allocCtx, allocCancel := runner.createAllocator(ctx, models.ProxyConfig{})
 	defer allocCancel()
 
 	if allocCtx == nil {
@@ -338,7 +338,7 @@ func TestCreateAllocatorWithProxy(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	allocCtx, allocCancel := runner.createAllocator(ctx, proxy, true)
+	allocCtx, allocCancel := runner.createAllocator(ctx, proxy)
 	defer allocCancel()
 
 	if allocCtx == nil {
@@ -355,7 +355,7 @@ func TestCreateAllocatorDoesNotMutateDefaults(t *testing.T) {
 	for i := 0; i < 10; i++ {
 		_, cancel := runner.createAllocator(ctx, models.ProxyConfig{
 			Server: "proxy.chhotu-bin.infy.uk:8080",
-		}, true)
+		})
 		cancel()
 	}
 
@@ -588,51 +588,41 @@ func TestExecEvalReenabledAfterDisable(t *testing.T) {
 }
 
 func TestCreateAllocatorRespectsHeadless(t *testing.T) {
-	tests := []struct {
-		name          string
-		taskHeadless  bool
-		forceHeadless bool
-	}{
-		{"headless true, force false", true, false},
-		{"headless false, force false", false, false},
-		{"headless false, force true overrides", false, true},
-		{"headless true, force true", true, true},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, headless := range []bool{false, true} {
+		name := "headed"
+		if headless {
+			name = "headless"
+		}
+		t.Run(name, func(t *testing.T) {
 			runner := &Runner{screenshotDir: t.TempDir(), exec: chromeExecutor{}}
-			runner.forceHeadless.Store(tc.forceHeadless)
+			runner.SetHeadless(headless)
 
 			ctx := context.Background()
-			allocCtx, allocCancel := runner.createAllocator(ctx, models.ProxyConfig{}, tc.taskHeadless)
+			allocCtx, allocCancel := runner.createAllocator(ctx, models.ProxyConfig{})
 			defer allocCancel()
 
 			if allocCtx == nil {
 				t.Fatal("allocator context should not be nil")
 			}
-			// Verify the allocator was created successfully with no panic.
-			// The headless flag is set inside chromedp options which are not directly inspectable,
-			// but we verify the code path doesn't error.
 		})
 	}
 }
 
-func TestSetForceHeadless(t *testing.T) {
+func TestSetHeadless(t *testing.T) {
 	runner := &Runner{screenshotDir: t.TempDir(), exec: chromeExecutor{}}
 
-	if runner.forceHeadless.Load() {
-		t.Fatal("forceHeadless should default to false")
+	if runner.IsHeadless() {
+		t.Fatal("headless should default to false (headed)")
 	}
 
-	runner.SetForceHeadless(true)
-	if !runner.forceHeadless.Load() {
-		t.Fatal("forceHeadless should be true after SetForceHeadless(true)")
+	runner.SetHeadless(true)
+	if !runner.IsHeadless() {
+		t.Fatal("IsHeadless should be true after SetHeadless(true)")
 	}
 
-	runner.SetForceHeadless(false)
-	if runner.forceHeadless.Load() {
-		t.Fatal("forceHeadless should be false after SetForceHeadless(false)")
+	runner.SetHeadless(false)
+	if runner.IsHeadless() {
+		t.Fatal("IsHeadless should be false after SetHeadless(false)")
 	}
 }
 
@@ -1074,7 +1064,7 @@ func TestSetupProxyAuthWithMock(t *testing.T) {
 	mock := &mockExecutor{}
 	r := newMockRunner(t, mock)
 
-	allocCtx, allocCancel := r.createAllocator(context.Background(), models.ProxyConfig{Server: "proxy:8080"}, true)
+	allocCtx, allocCancel := r.createAllocator(context.Background(), models.ProxyConfig{Server: "proxy:8080"})
 	defer allocCancel()
 
 	browserCtx, browserCancel := chromedp.NewContext(allocCtx)
@@ -1097,7 +1087,7 @@ func TestSetupProxyAuthError(t *testing.T) {
 	mock := &mockExecutor{runErr: errors.New("fetch enable failed")}
 	r := newMockRunner(t, mock)
 
-	allocCtx, allocCancel := r.createAllocator(context.Background(), models.ProxyConfig{Server: "proxy:8080"}, true)
+	allocCtx, allocCancel := r.createAllocator(context.Background(), models.ProxyConfig{Server: "proxy:8080"})
 	defer allocCancel()
 
 	browserCtx, browserCancel := chromedp.NewContext(allocCtx)
@@ -1122,7 +1112,6 @@ func TestRunTaskNoStepsNoProxy(t *testing.T) {
 
 	task := models.Task{
 		ID:       "task-1",
-		Headless: true,
 		Steps:    []models.TaskStep{},
 	}
 
@@ -1147,7 +1136,6 @@ func TestRunTaskWithSteps(t *testing.T) {
 
 	task := models.Task{
 		ID:       "task-2",
-		Headless: true,
 		Steps: []models.TaskStep{
 			{Action: models.ActionNavigate, Value: "http://chhotu-bin.infy.uk"},
 			{Action: models.ActionClick, Selector: "#btn"},
@@ -1172,7 +1160,6 @@ func TestRunTaskWithProxy(t *testing.T) {
 
 	task := models.Task{
 		ID:       "task-proxy",
-		Headless: true,
 		Proxy: models.ProxyConfig{
 			Server:   "proxy:8080",
 			Username: "user",
@@ -1201,7 +1188,6 @@ func TestRunTaskProxyAuthFails(t *testing.T) {
 
 	task := models.Task{
 		ID:       "task-proxy-fail",
-		Headless: true,
 		Proxy: models.ProxyConfig{
 			Server:   "proxy:8080",
 			Username: "user",
@@ -1243,7 +1229,6 @@ func TestRunTaskStepFails(t *testing.T) {
 
 	task := models.Task{
 		ID:       "task-step-fail",
-		Headless: true,
 		Steps: []models.TaskStep{
 			{Action: models.ActionNavigate, Value: "http://chhotu-bin.infy.uk"},
 			{Action: models.ActionClick, Selector: "#btn"},
@@ -1297,7 +1282,7 @@ func TestCreateAllocatorWithProtocol(t *testing.T) {
 		Protocol: models.ProxySOCKS5,
 	}
 
-	allocCtx, allocCancel := r.createAllocator(context.Background(), proxy, true)
+	allocCtx, allocCancel := r.createAllocator(context.Background(), proxy)
 	defer allocCancel()
 
 	if allocCtx == nil {
@@ -1799,7 +1784,7 @@ func TestRunnerSettersNoPool(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewRunner: %v", err)
 	}
-	r.SetForceHeadless(true)
+	r.SetHeadless(true)
 	r.SetAllowEval(true)
 	r.SetCaptchaSolver(nil)
 	r.SetDefaultLoggingPolicy(models.TaskLoggingPolicy{MaxExecutionLogs: 100})
@@ -2481,7 +2466,7 @@ func TestRunStepsGotoKnownLabel(t *testing.T) {
 func TestRunStepsPauseAndResume(t *testing.T) {
 	exec := &mockExecutor{}
 	runner := newMockRunner(t, exec)
-	runner.SetForceHeadless(false)
+	runner.SetHeadless(false)
 	result := &models.TaskResult{ExtractedData: map[string]string{}, TaskID: "pause-res"}
 	steps := []models.TaskStep{
 		{Action: models.ActionNavigate, Value: "http://chhotu-bin.infy.uk"},
@@ -2559,7 +2544,6 @@ func TestRunTask_UnknownPanic_ReturnsErrorNotPanic(t *testing.T) {
 
 	task := models.Task{
 		ID:       "panic-recovery-task",
-		Headless: true,
 		// Credentials trigger setupProxyAuth → r.exec.Run → panic.
 		Proxy: models.ProxyConfig{
 			Server:   "proxy:8080",

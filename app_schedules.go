@@ -29,7 +29,6 @@ type ScheduleParams struct {
 	URL         string
 	ProxyConfig models.ProxyConfig
 	Priority    int
-	Headless    bool
 	Tags        []string
 }
 
@@ -99,7 +98,6 @@ func (a *App) CreateSchedule(p ScheduleParams) (*models.Schedule, error) {
 		URL:         p.URL,
 		ProxyConfig: p.ProxyConfig,
 		Priority:    models.TaskPriority(p.Priority),
-		Headless:    p.Headless,
 		Tags:        p.Tags,
 		Enabled:     true,
 		NextRunAt:   &nextRun,
@@ -188,7 +186,6 @@ func (a *App) UpdateSchedule(id string, p ScheduleParams, enabled bool) error {
 		URL:         p.URL,
 		ProxyConfig: p.ProxyConfig,
 		Priority:    models.TaskPriority(p.Priority),
-		Headless:    p.Headless,
 		Tags:        p.Tags,
 		Enabled:     enabled,
 		NextRunAt:   nextRun,
@@ -259,7 +256,6 @@ func (a *App) SubmitScheduledTask(ctx context.Context, sched models.Schedule) er
 		MaxRetries: models.DefaultMaxRetries,
 		Tags:       sched.Tags,
 		FlowID:     sched.FlowID,
-		Headless:   sched.Headless,
 		CreatedAt:  time.Now(),
 	}
 

@@ -1,3 +1,48 @@
+export namespace browser {
+	
+	export class PoolStats {
+	    totalBrowsers: number;
+	    maxBrowsers: number;
+	    activeTabs: number;
+	    idleBrowsers: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new PoolStats(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.totalBrowsers = source["totalBrowsers"];
+	        this.maxBrowsers = source["maxBrowsers"];
+	        this.activeTabs = source["activeTabs"];
+	        this.idleBrowsers = source["idleBrowsers"];
+	    }
+	}
+	export class ProxyPoolMetrics {
+	    pools: number;
+	    totalBrowsers: number;
+	    maxBrowsers: number;
+	    activeTabs: number;
+	    idleBrowsers: number;
+	    isolatedBrowsers: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new ProxyPoolMetrics(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.pools = source["pools"];
+	        this.totalBrowsers = source["totalBrowsers"];
+	        this.maxBrowsers = source["maxBrowsers"];
+	        this.activeTabs = source["activeTabs"];
+	        this.idleBrowsers = source["idleBrowsers"];
+	        this.isolatedBrowsers = source["isolatedBrowsers"];
+	    }
+	}
+
+}
+
 export namespace database {
 	
 	export class TaskUpdateParams {
@@ -49,6 +94,44 @@ export namespace database {
 
 export namespace main {
 	
+	export class BrowserProfileSeedConfig {
+	    seedIsolatedHistory: boolean;
+	    seedFullProfile: boolean;
+	    defaultBrowserProfile: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new BrowserProfileSeedConfig(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.seedIsolatedHistory = source["seedIsolatedHistory"];
+	        this.seedFullProfile = source["seedFullProfile"];
+	        this.defaultBrowserProfile = source["defaultBrowserProfile"];
+	    }
+	}
+	export class BulkProxyInput {
+	    server: string;
+	    protocol?: string;
+	    username?: string;
+	    password?: string;
+	    geo?: string;
+	    maxRequestsPerMinute?: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new BulkProxyInput(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.server = source["server"];
+	        this.protocol = source["protocol"];
+	        this.username = source["username"];
+	        this.password = source["password"];
+	        this.geo = source["geo"];
+	        this.maxRequestsPerMinute = source["maxRequestsPerMinute"];
+	    }
+	}
 	export class CreateTaskFromFlowParams {
 	    FlowID: string;
 	    Name: string;
@@ -57,6 +140,9 @@ export namespace main {
 	    Priority: number;
 	    AutoStart: boolean;
 	    Tags: string[];
+	    IsolatedBrowser: boolean;
+	    BrowserProfileID: string;
+	    SkipHistorySeed: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new CreateTaskFromFlowParams(source);
@@ -71,6 +157,9 @@ export namespace main {
 	        this.Priority = source["Priority"];
 	        this.AutoStart = source["AutoStart"];
 	        this.Tags = source["Tags"];
+	        this.IsolatedBrowser = source["IsolatedBrowser"];
+	        this.BrowserProfileID = source["BrowserProfileID"];
+	        this.SkipHistorySeed = source["SkipHistorySeed"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -101,6 +190,9 @@ export namespace main {
 	    Tags: string[];
 	    Timeout: number;
 	    LoggingPolicy?: models.TaskLoggingPolicy;
+	    IsolatedBrowser: boolean;
+	    BrowserProfileID: string;
+	    SkipHistorySeed: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new CreateTaskParams(source);
@@ -117,6 +209,9 @@ export namespace main {
 	        this.Tags = source["Tags"];
 	        this.Timeout = source["Timeout"];
 	        this.LoggingPolicy = this.convertValues(source["LoggingPolicy"], models.TaskLoggingPolicy);
+	        this.IsolatedBrowser = source["IsolatedBrowser"];
+	        this.BrowserProfileID = source["BrowserProfileID"];
+	        this.SkipHistorySeed = source["SkipHistorySeed"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -169,6 +264,167 @@ export namespace main {
 		    return a;
 		}
 	}
+	export class MCPStatus {
+	    enabled: boolean;
+	    url?: string;
+	    auth: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new MCPStatus(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.enabled = source["enabled"];
+	        this.url = source["url"];
+	        this.auth = source["auth"];
+	    }
+	}
+	export class RuntimeStats {
+	    goroutines: number;
+	    heapMB: number;
+	    numGC: number;
+	    uptimeSec: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new RuntimeStats(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.goroutines = source["goroutines"];
+	        this.heapMB = source["heapMB"];
+	        this.numGC = source["numGC"];
+	        this.uptimeSec = source["uptimeSec"];
+	    }
+	}
+	export class PluginStatus {
+	    dir: string;
+	    plugins: plugin.Info[];
+	    errors: string[];
+	
+	    static createFrom(source: any = {}) {
+	        return new PluginStatus(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.dir = source["dir"];
+	        this.plugins = this.convertValues(source["plugins"], plugin.Info);
+	        this.errors = source["errors"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class ObservabilitySnapshot {
+	    // Go type: time
+	    generatedAt: any;
+	    health: monitoring.HealthStatus;
+	    queue: models.QueueMetrics;
+	    browserPool: browser.PoolStats;
+	    proxyPools: browser.ProxyPoolMetrics;
+	    plugins: PluginStatus;
+	    steps: monitoring.ActionStepStats[];
+	    slowSteps: monitoring.SlowStep[];
+	    recentErrors: string[];
+	    activeAlerts: models.AlertFiring[];
+	    runtime: RuntimeStats;
+	    mcp: MCPStatus;
+	
+	    static createFrom(source: any = {}) {
+	        return new ObservabilitySnapshot(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.generatedAt = this.convertValues(source["generatedAt"], null);
+	        this.health = this.convertValues(source["health"], monitoring.HealthStatus);
+	        this.queue = this.convertValues(source["queue"], models.QueueMetrics);
+	        this.browserPool = this.convertValues(source["browserPool"], browser.PoolStats);
+	        this.proxyPools = this.convertValues(source["proxyPools"], browser.ProxyPoolMetrics);
+	        this.plugins = this.convertValues(source["plugins"], PluginStatus);
+	        this.steps = this.convertValues(source["steps"], monitoring.ActionStepStats);
+	        this.slowSteps = this.convertValues(source["slowSteps"], monitoring.SlowStep);
+	        this.recentErrors = source["recentErrors"];
+	        this.activeAlerts = this.convertValues(source["activeAlerts"], models.AlertFiring);
+	        this.runtime = this.convertValues(source["runtime"], RuntimeStats);
+	        this.mcp = this.convertValues(source["mcp"], MCPStatus);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	
+	export class ProxyCheckResult {
+	    total: number;
+	    healthy: number;
+	    unhealthy: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new ProxyCheckResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.total = source["total"];
+	        this.healthy = source["healthy"];
+	        this.unhealthy = source["unhealthy"];
+	    }
+	}
+	export class RuntimeConfig {
+	    queueConcurrency: number;
+	    proxyConcurrency: number;
+	    browserPoolSize: number;
+	    browserMaxTabs: number;
+	    processPerTask: boolean;
+	    uniqueProxyPerProcess: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new RuntimeConfig(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.queueConcurrency = source["queueConcurrency"];
+	        this.proxyConcurrency = source["proxyConcurrency"];
+	        this.browserPoolSize = source["browserPoolSize"];
+	        this.browserMaxTabs = source["browserMaxTabs"];
+	        this.processPerTask = source["processPerTask"];
+	        this.uniqueProxyPerProcess = source["uniqueProxyPerProcess"];
+	    }
+	}
+	
 	export class ScheduleParams {
 	    Name: string;
 	    CronExpr: string;
@@ -176,7 +432,6 @@ export namespace main {
 	    URL: string;
 	    ProxyConfig: models.ProxyConfig;
 	    Priority: number;
-	    Headless: boolean;
 	    Tags: string[];
 	
 	    static createFrom(source: any = {}) {
@@ -191,7 +446,6 @@ export namespace main {
 	        this.URL = source["URL"];
 	        this.ProxyConfig = this.convertValues(source["ProxyConfig"], models.ProxyConfig);
 	        this.Priority = source["Priority"];
-	        this.Headless = source["Headless"];
 	        this.Tags = source["Tags"];
 	    }
 	
@@ -243,6 +497,7 @@ export namespace models {
 	    password?: string;
 	    geo?: string;
 	    fallback?: string;
+	    unique?: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new ProxyConfig(source);
@@ -256,6 +511,7 @@ export namespace models {
 	        this.password = source["password"];
 	        this.geo = source["geo"];
 	        this.fallback = source["fallback"];
+	        this.unique = source["unique"];
 	    }
 	}
 	export class AdvancedBatchInput {
@@ -264,11 +520,15 @@ export namespace models {
 	    namingTemplate: string;
 	    priority: number;
 	    proxy: ProxyConfig;
+	    proxies?: ProxyConfig[];
 	    tags?: string[];
 	    proxyCountry?: string;
 	    proxyFallback?: string;
+	    uniqueProxyPerTask?: boolean;
+	    isolatedProcess?: boolean;
+	    browserProfileId?: string;
+	    skipHistorySeed?: boolean;
 	    autoStart: boolean;
-	    headless?: boolean;
 	    timeout?: number;
 	    loggingPolicy?: TaskLoggingPolicy;
 	
@@ -283,11 +543,15 @@ export namespace models {
 	        this.namingTemplate = source["namingTemplate"];
 	        this.priority = source["priority"];
 	        this.proxy = this.convertValues(source["proxy"], ProxyConfig);
+	        this.proxies = this.convertValues(source["proxies"], ProxyConfig);
 	        this.tags = source["tags"];
 	        this.proxyCountry = source["proxyCountry"];
 	        this.proxyFallback = source["proxyFallback"];
+	        this.uniqueProxyPerTask = source["uniqueProxyPerTask"];
+	        this.isolatedProcess = source["isolatedProcess"];
+	        this.browserProfileId = source["browserProfileId"];
+	        this.skipHistorySeed = source["skipHistorySeed"];
 	        this.autoStart = source["autoStart"];
-	        this.headless = source["headless"];
 	        this.timeout = source["timeout"];
 	        this.loggingPolicy = this.convertValues(source["loggingPolicy"], TaskLoggingPolicy);
 	    }
@@ -535,7 +799,9 @@ export namespace models {
 	    timeout?: number;
 	    tags?: string[];
 	    loggingPolicy?: TaskLoggingPolicy;
-	    headless: boolean;
+	    isolatedBrowser?: boolean;
+	    browserProfileId?: string;
+	    skipHistorySeed?: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new BatchTaskInput(source);
@@ -551,7 +817,9 @@ export namespace models {
 	        this.timeout = source["timeout"];
 	        this.tags = source["tags"];
 	        this.loggingPolicy = this.convertValues(source["loggingPolicy"], TaskLoggingPolicy);
-	        this.headless = source["headless"];
+	        this.isolatedBrowser = source["isolatedBrowser"];
+	        this.browserProfileId = source["browserProfileId"];
+	        this.skipHistorySeed = source["skipHistorySeed"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -571,6 +839,167 @@ export namespace models {
 		    }
 		    return a;
 		}
+	}
+	export class BrowserHistoryEntry {
+	    url: string;
+	    title?: string;
+	    visitCount: number;
+	    typedCount?: number;
+	    // Go type: time
+	    lastVisitAt: any;
+	    source?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new BrowserHistoryEntry(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.url = source["url"];
+	        this.title = source["title"];
+	        this.visitCount = source["visitCount"];
+	        this.typedCount = source["typedCount"];
+	        this.lastVisitAt = this.convertValues(source["lastVisitAt"], null);
+	        this.source = source["source"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class BrowserHistoryList {
+	    profileId: string;
+	    profileName: string;
+	    entries: BrowserHistoryEntry[];
+	    total: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new BrowserHistoryList(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.profileId = source["profileId"];
+	        this.profileName = source["profileName"];
+	        this.entries = this.convertValues(source["entries"], BrowserHistoryEntry);
+	        this.total = source["total"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class BrowserProfile {
+	    id: string;
+	    name: string;
+	    isDefault: boolean;
+	    entryCount: number;
+	    cookieCount: number;
+	    sizeBytes: number;
+	    hasHistory: boolean;
+	    hasCookies: boolean;
+	    hasStorage: boolean;
+	    hasFullSnapshot: boolean;
+	    manualOpen: boolean;
+	    manualPid?: number;
+	    manualUrl?: string;
+	    // Go type: time
+	    createdAt: any;
+	    // Go type: time
+	    updatedAt: any;
+	
+	    static createFrom(source: any = {}) {
+	        return new BrowserProfile(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.name = source["name"];
+	        this.isDefault = source["isDefault"];
+	        this.entryCount = source["entryCount"];
+	        this.cookieCount = source["cookieCount"];
+	        this.sizeBytes = source["sizeBytes"];
+	        this.hasHistory = source["hasHistory"];
+	        this.hasCookies = source["hasCookies"];
+	        this.hasStorage = source["hasStorage"];
+	        this.hasFullSnapshot = source["hasFullSnapshot"];
+	        this.manualOpen = source["manualOpen"];
+	        this.manualPid = source["manualPid"];
+	        this.manualUrl = source["manualUrl"];
+	        this.createdAt = this.convertValues(source["createdAt"], null);
+	        this.updatedAt = this.convertValues(source["updatedAt"], null);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class BrowserProfileImportResult {
+	    profileId: string;
+	    format: string;
+	    mode: string;
+	    importedEntries: number;
+	    totalEntries: number;
+	    importedCookies: number;
+	    appliedFullProfile: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new BrowserProfileImportResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.profileId = source["profileId"];
+	        this.format = source["format"];
+	        this.mode = source["mode"];
+	        this.importedEntries = source["importedEntries"];
+	        this.totalEntries = source["totalEntries"];
+	        this.importedCookies = source["importedCookies"];
+	        this.appliedFullProfile = source["appliedFullProfile"];
+	    }
 	}
 	export class CaptchaConfig {
 	    id: string;
@@ -732,6 +1161,83 @@ export namespace models {
 		    return a;
 		}
 	}
+	export class ManualBrowserLaunchInput {
+	    profileId?: string;
+	    startUrl?: string;
+	    proxy?: ProxyConfig;
+	
+	    static createFrom(source: any = {}) {
+	        return new ManualBrowserLaunchInput(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.profileId = source["profileId"];
+	        this.startUrl = source["startUrl"];
+	        this.proxy = this.convertValues(source["proxy"], ProxyConfig);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class ManualBrowserStatus {
+	    running: boolean;
+	    profileId?: string;
+	    profileName?: string;
+	    pid?: number;
+	    url?: string;
+	    proxyServer?: string;
+	    // Go type: time
+	    startedAt?: any;
+	
+	    static createFrom(source: any = {}) {
+	        return new ManualBrowserStatus(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.running = source["running"];
+	        this.profileId = source["profileId"];
+	        this.profileName = source["profileName"];
+	        this.pid = source["pid"];
+	        this.url = source["url"];
+	        this.proxyServer = source["proxyServer"];
+	        this.startedAt = this.convertValues(source["startedAt"], null);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 	export class NetworkLog {
 	    taskId: string;
 	    stepIndex: number;
@@ -846,6 +1352,9 @@ export namespace models {
 	    networkLogs?: NetworkLog[];
 	    duration: number;
 	    error?: string;
+	    assignedProxy?: string;
+	    assignedProxyGeo?: string;
+	    browserPid?: number;
 	
 	    static createFrom(source: any = {}) {
 	        return new TaskResult(source);
@@ -862,6 +1371,9 @@ export namespace models {
 	        this.networkLogs = this.convertValues(source["networkLogs"], NetworkLog);
 	        this.duration = source["duration"];
 	        this.error = source["error"];
+	        this.assignedProxy = source["assignedProxy"];
+	        this.assignedProxyGeo = source["assignedProxyGeo"];
+	        this.browserPid = source["browserPid"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -904,10 +1416,15 @@ export namespace models {
 	    tags?: string[];
 	    batchId?: string;
 	    flowId?: string;
-	    headless: boolean;
 	    loggingPolicy?: TaskLoggingPolicy;
 	    webhookUrl?: string;
 	    webhookEvents?: string[];
+	    isolatedBrowser?: boolean;
+	    browserProfileId?: string;
+	    skipHistorySeed?: boolean;
+	    assignedProxy?: string;
+	    assignedProxyGeo?: string;
+	    browserPid?: number;
 	
 	    static createFrom(source: any = {}) {
 	        return new Task(source);
@@ -933,10 +1450,15 @@ export namespace models {
 	        this.tags = source["tags"];
 	        this.batchId = source["batchId"];
 	        this.flowId = source["flowId"];
-	        this.headless = source["headless"];
 	        this.loggingPolicy = this.convertValues(source["loggingPolicy"], TaskLoggingPolicy);
 	        this.webhookUrl = source["webhookUrl"];
 	        this.webhookEvents = source["webhookEvents"];
+	        this.isolatedBrowser = source["isolatedBrowser"];
+	        this.browserProfileId = source["browserProfileId"];
+	        this.skipHistorySeed = source["skipHistorySeed"];
+	        this.assignedProxy = source["assignedProxy"];
+	        this.assignedProxyGeo = source["assignedProxyGeo"];
+	        this.browserPid = source["browserPid"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -1015,6 +1537,7 @@ export namespace models {
 	    localEndpointOn?: boolean;
 	    localAuthEnabled?: boolean;
 	    activeLocalUsers?: number;
+	    activeReservations?: number;
 	
 	    static createFrom(source: any = {}) {
 	        return new Proxy(source);
@@ -1039,6 +1562,7 @@ export namespace models {
 	        this.localEndpointOn = source["localEndpointOn"];
 	        this.localAuthEnabled = source["localAuthEnabled"];
 	        this.activeLocalUsers = source["activeLocalUsers"];
+	        this.activeReservations = source["activeReservations"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -1132,12 +1656,14 @@ export namespace models {
 	    totalSubmitted: number;
 	    totalCompleted: number;
 	    totalFailed: number;
+	    totalCancelled: number;
 	    totalRetried: number;
 	    runningProxied: number;
 	    proxyConcurrencyLimit: number;
 	    persistenceQueueDepth: number;
 	    persistenceQueueCapacity: number;
 	    persistenceBatchSize: number;
+	    persistenceBackpressure: number;
 	    workerUtilizationPercent: number;
 	    avgStepDurationMs: number;
 	    // Go type: time
@@ -1155,12 +1681,14 @@ export namespace models {
 	        this.totalSubmitted = source["totalSubmitted"];
 	        this.totalCompleted = source["totalCompleted"];
 	        this.totalFailed = source["totalFailed"];
+	        this.totalCancelled = source["totalCancelled"];
 	        this.totalRetried = source["totalRetried"];
 	        this.runningProxied = source["runningProxied"];
 	        this.proxyConcurrencyLimit = source["proxyConcurrencyLimit"];
 	        this.persistenceQueueDepth = source["persistenceQueueDepth"];
 	        this.persistenceQueueCapacity = source["persistenceQueueCapacity"];
 	        this.persistenceBatchSize = source["persistenceBatchSize"];
+	        this.persistenceBackpressure = source["persistenceBackpressure"];
 	        this.workerUtilizationPercent = source["workerUtilizationPercent"];
 	        this.avgStepDurationMs = source["avgStepDurationMs"];
 	        this.lastUpdated = this.convertValues(source["lastUpdated"], null);
@@ -1296,12 +1824,12 @@ export namespace models {
 	
 	export class RepeatConfig {
 	    mode: string;
-	    varName: string;
-	    startVal: number;
-	    endVal: number;
-	    step: number;
-	    values: string[];
-	    batchSize: number;
+	    varName?: string;
+	    startVal?: number;
+	    endVal?: number;
+	    step?: number;
+	    values?: string[];
+	    batchSize?: number;
 	
 	    static createFrom(source: any = {}) {
 	        return new RepeatConfig(source);
@@ -1324,12 +1852,15 @@ export namespace models {
 	    steps: TaskStep[];
 	    repeat: RepeatConfig;
 	    proxy: ProxyConfig;
+	    uniqueProxyPerTask?: boolean;
+	    isolatedProcess?: boolean;
+	    browserProfileId?: string;
+	    skipHistorySeed?: boolean;
 	    priority: number;
 	    autoStart: boolean;
 	    tags?: string[];
 	    timeout?: number;
 	    loggingPolicy?: TaskLoggingPolicy;
-	    headless?: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new RepeatTaskInput(source);
@@ -1342,12 +1873,15 @@ export namespace models {
 	        this.steps = this.convertValues(source["steps"], TaskStep);
 	        this.repeat = this.convertValues(source["repeat"], RepeatConfig);
 	        this.proxy = this.convertValues(source["proxy"], ProxyConfig);
+	        this.uniqueProxyPerTask = source["uniqueProxyPerTask"];
+	        this.isolatedProcess = source["isolatedProcess"];
+	        this.browserProfileId = source["browserProfileId"];
+	        this.skipHistorySeed = source["skipHistorySeed"];
 	        this.priority = source["priority"];
 	        this.autoStart = source["autoStart"];
 	        this.tags = source["tags"];
 	        this.timeout = source["timeout"];
 	        this.loggingPolicy = this.convertValues(source["loggingPolicy"], TaskLoggingPolicy);
-	        this.headless = source["headless"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -1376,7 +1910,6 @@ export namespace models {
 	    url: string;
 	    proxy: ProxyConfig;
 	    priority: number;
-	    headless: boolean;
 	    tags?: string[];
 	    enabled: boolean;
 	    // Go type: time
@@ -1401,7 +1934,6 @@ export namespace models {
 	        this.url = source["url"];
 	        this.proxy = this.convertValues(source["proxy"], ProxyConfig);
 	        this.priority = source["priority"];
-	        this.headless = source["headless"];
 	        this.tags = source["tags"];
 	        this.enabled = source["enabled"];
 	        this.lastRunAt = this.convertValues(source["lastRunAt"], null);
@@ -1635,6 +2167,36 @@ export namespace models {
 
 export namespace monitoring {
 	
+	export class ActionStepStats {
+	    action: string;
+	    count: number;
+	    errors: number;
+	    errorRate: number;
+	    avgMs: number;
+	    maxMs: number;
+	    p50Ms: number;
+	    p95Ms: number;
+	    slowCount: number;
+	    lastSeenAt?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ActionStepStats(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.action = source["action"];
+	        this.count = source["count"];
+	        this.errors = source["errors"];
+	        this.errorRate = source["errorRate"];
+	        this.avgMs = source["avgMs"];
+	        this.maxMs = source["maxMs"];
+	        this.p50Ms = source["p50Ms"];
+	        this.p95Ms = source["p95Ms"];
+	        this.slowCount = source["slowCount"];
+	        this.lastSeenAt = source["lastSeenAt"];
+	    }
+	}
 	export class Component {
 	    status: string;
 	    message?: string;
@@ -1874,6 +2436,147 @@ export namespace monitoring {
 		}
 	}
 	
+	export class SlowStep {
+	    taskId: string;
+	    stepIndex: number;
+	    action: string;
+	    durationMs: number;
+	    error?: string;
+	    // Go type: time
+	    at: any;
+	
+	    static createFrom(source: any = {}) {
+	        return new SlowStep(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.taskId = source["taskId"];
+	        this.stepIndex = source["stepIndex"];
+	        this.action = source["action"];
+	        this.durationMs = source["durationMs"];
+	        this.error = source["error"];
+	        this.at = this.convertValues(source["at"], null);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+
+}
+
+export namespace plugin {
+	
+	export class RuntimeStatus {
+	    running: boolean;
+	    restarts: number;
+	    lastError?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new RuntimeStatus(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.running = source["running"];
+	        this.restarts = source["restarts"];
+	        this.lastError = source["lastError"];
+	    }
+	}
+	export class ActionSpec {
+	    name: string;
+	    description?: string;
+	    selector_required?: boolean;
+	    value_required?: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new ActionSpec(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.name = source["name"];
+	        this.description = source["description"];
+	        this.selector_required = source["selector_required"];
+	        this.value_required = source["value_required"];
+	    }
+	}
+	export class Info {
+	    id: string;
+	    name: string;
+	    version: string;
+	    description?: string;
+	    type: string;
+	    entrypoint?: string;
+	    args?: string[];
+	    actions?: ActionSpec[];
+	    hooks?: string[];
+	    capabilities?: string[];
+	    config?: Record<string, any>;
+	    timeout_ms?: number;
+	    max_restarts?: number;
+	    source?: string;
+	    // Go type: time
+	    loadedAt: any;
+	    status?: RuntimeStatus;
+	
+	    static createFrom(source: any = {}) {
+	        return new Info(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.name = source["name"];
+	        this.version = source["version"];
+	        this.description = source["description"];
+	        this.type = source["type"];
+	        this.entrypoint = source["entrypoint"];
+	        this.args = source["args"];
+	        this.actions = this.convertValues(source["actions"], ActionSpec);
+	        this.hooks = source["hooks"];
+	        this.capabilities = source["capabilities"];
+	        this.config = source["config"];
+	        this.timeout_ms = source["timeout_ms"];
+	        this.max_restarts = source["max_restarts"];
+	        this.source = source["source"];
+	        this.loadedAt = this.convertValues(source["loadedAt"], null);
+	        this.status = this.convertValues(source["status"], RuntimeStatus);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 
 }
 

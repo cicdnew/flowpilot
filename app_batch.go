@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"time"
 
 	"flowpilot/internal/models"
 )
@@ -100,4 +101,38 @@ func (a *App) ResumeBatch(batchID string) error {
 	}
 	a.queue.ResumeBatch(batchID)
 	return nil
+}
+
+func (a *App) WaitForBatch(batchID string, timeoutSeconds int) (models.BatchProgress, error) {
+	if err := a.ready(); err != nil {
+		return models.BatchProgress{}, err
+	}
+	if batchID == "" {
+		return models.BatchProgress{}, fmt.Errorf("wait batch: batchID is required")
+	}
+	if timeoutSeconds <= 0 {
+		timeoutSeconds = 300
+	}
+	deadline := time.Now().Add(time.Duration(timeoutSeconds) * time.Second)
+	ticker := time.NewTicker(150 * time.Millisecond)
+	defer ticker.Stop()
+
+	for {
+		progress, err := a.db.GetBatchProgress(a.ctx, batchID)
+		if err != nil {
+			return progress, err
+		}
+		done := progress.Completed + progress.Failed + progress.Cancelled
+		if progress.Total > 0 && done >= progress.Total {
+			return progress, nil
+		}
+		if time.Now().After(deadline) {
+			return progress, fmt.Errorf("wait batch %s timed out (%d/%d finished)", batchID, done, progress.Total)
+		}
+		select {
+		case <-a.ctx.Done():
+			return progress, a.ctx.Err()
+		case <-ticker.C:
+		}
+	}
 }

@@ -1,7 +1,8 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { proxies } from '../lib/store';
-  import { AddProxy, ListProxies, DeleteProxy, ListProxyCountryStats, CreateProxyRoutingPreset, ListProxyRoutingPresets, DeleteProxyRoutingPreset, GetLocalProxyGatewayStats } from '../../wailsjs/go/main/App';
+  import { activeTab, proxies } from '../lib/store';
+  import { AddProxy, AddProxyWithRateLimit, CheckProxiesHealth, ListProxies, DeleteProxy, ListProxyCountryStats, CreateProxyRoutingPreset, ListProxyRoutingPresets, DeleteProxyRoutingPreset, GetLocalProxyGatewayStats } from '../../wailsjs/go/main/App';
+  import { bulkImportProxyText, testSingleProxy } from '../lib/proxy-providers';
   import type { ProxyCountryStats, ProxyRoutingPreset, ProxyRoutingFallback, LocalProxyGatewayStats } from '../lib/types';
 
   let server = '';
@@ -10,6 +11,10 @@
   let password = '';
   let geo = '';
   let maxRequestsPerMinute = 0;
+  let bulkLines = '';
+  let bulkImporting = false;
+  let checkingHealth = false;
+  let healthMessage = '';
   let errorMessage = '';
   let adding = false;
   let countryStats: ProxyCountryStats[] = [];
@@ -18,8 +23,13 @@
   let presetCountry = '';
   let presetFallback: ProxyRoutingFallback = 'strict';
   let presetRandomByCountry = true;
+  let testingId = '';
   let gatewayStats: LocalProxyGatewayStats = {
     activeEndpoints: 0,
+    activeConnections: 0,
+    totalConnections: 0,
+    bytesRelayed: 0,
+    multiplexed: true,
     endpointCreations: 0,
     endpointReuses: 0,
     authFailures: 0,
@@ -82,9 +92,8 @@
     adding = true;
     try {
       errorMessage = '';
-      const app = (window as Window & { go?: { main?: { App?: { AddProxyWithRateLimit?: (...args: any[]) => Promise<any> } } } }).go?.main?.App;
-      if (app?.AddProxyWithRateLimit) {
-        await app.AddProxyWithRateLimit(server, protocol, username, password, geo.trim().toUpperCase(), Math.max(0, maxRequestsPerMinute || 0));
+      if (maxRequestsPerMinute > 0) {
+        await AddProxyWithRateLimit(server, protocol, username, password, geo.trim().toUpperCase(), maxRequestsPerMinute);
       } else {
         await AddProxy(server, protocol, username, password, geo.trim().toUpperCase());
       }
@@ -98,6 +107,52 @@
       errorMessage = err?.message || String(err);
     } finally {
       adding = false;
+    }
+  }
+
+  async function importBulkProxies() {
+    if (!bulkLines.trim()) return;
+    bulkImporting = true;
+    try {
+      errorMessage = '';
+      const created = await bulkImportProxyText(bulkLines, protocol, geo.trim().toUpperCase());
+      healthMessage = `Imported ${created.length} proxies (supports JSON, CSV, host:port:user:pass, URLs)`;
+      bulkLines = '';
+      await refresh();
+    } catch (err: any) {
+      errorMessage = err?.message || String(err);
+    } finally {
+      bulkImporting = false;
+    }
+  }
+
+  async function testOneProxy(id: string) {
+    testingId = id;
+    try {
+      errorMessage = '';
+      const res = await testSingleProxy(id);
+      healthMessage = res.ok
+        ? `${res.sampleProxy}: ${res.message}`
+        : `${res.sampleProxy}: failed — ${res.error || 'unreachable'}`;
+      await refresh();
+    } catch (err: any) {
+      errorMessage = err?.message || String(err);
+    } finally {
+      testingId = '';
+    }
+  }
+
+  async function checkAllHealth() {
+    checkingHealth = true;
+    try {
+      errorMessage = '';
+      const summary = await CheckProxiesHealth();
+      healthMessage = `Health check complete: ${summary.healthy}/${summary.total} healthy (${summary.unhealthy} unhealthy)`;
+      await refresh();
+    } catch (err: any) {
+      errorMessage = err?.message || String(err);
+    } finally {
+      checkingHealth = false;
     }
   }
 
@@ -120,15 +175,21 @@
 </script>
 
 <div class="proxy-panel">
-  <h3>Proxy Pool</h3>
+  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;gap:12px;">
+    <h3 style="margin:0;">Proxy Pool ({$proxies.length})</h3>
+    <button type="button" class="btn-primary btn-sm" on:click={() => activeTab.set('settings')}>
+      1-Click Add 150+ Providers →
+    </button>
+  </div>
   {#if loadError}
     <div class="error-text">{loadError}</div>
   {/if}
 
   <div class="country-summary">
-    <div class="country-summary-header">Local Gateway</div>
+    <div class="country-summary-header">Local Multiplexed Gateway {gatewayStats.multiplexed ? '· Single-Socket' : ''}</div>
     <div class="country-summary-grid">
-      <div class="country-chip">active {gatewayStats.activeEndpoints}</div>
+      <div class="country-chip">endpoints {gatewayStats.activeEndpoints}</div>
+      <div class="country-chip">conns {gatewayStats.activeConnections || 0}/{gatewayStats.totalConnections || 0}</div>
       <div class="country-chip">created {gatewayStats.endpointCreations}</div>
       <div class="country-chip">reused {gatewayStats.endpointReuses}</div>
       <div class="country-chip">auth failures {gatewayStats.authFailures}</div>
@@ -177,6 +238,18 @@
     </div>
   {/if}
 
+  <div class="country-summary" style="display:flex;justify-content:space-between;align-items:center;gap:12px;">
+    <div>
+      <strong>Health &amp; Capacity</strong>
+      {#if healthMessage}
+        <div class="summary-hint">{healthMessage}</div>
+      {/if}
+    </div>
+    <button class="btn-secondary btn-sm" on:click={checkAllHealth} disabled={checkingHealth}>
+      {checkingHealth ? 'Checking...' : 'Check Health Now'}
+    </button>
+  </div>
+
   <div class="add-proxy">
     <div class="form-row">
       <input bind:value={server} placeholder="host:port" />
@@ -184,6 +257,7 @@
         <option value="http">HTTP</option>
         <option value="https">HTTPS</option>
         <option value="socks5">SOCKS5</option>
+        <option value="socks5h">SOCKS5H</option>
       </select>
       <input bind:value={geo} placeholder="Geo" style="width: 60px" />
     </div>
@@ -192,6 +266,14 @@
       <input type="password" bind:value={password} placeholder="Password" />
       <input type="number" min="0" bind:value={maxRequestsPerMinute} placeholder="Req/min" style="width: 100px" />
       <button class="btn-primary btn-sm" on:click={addProxy} disabled={!server || adding}>{adding ? "..." : "Add"}</button>
+    </div>
+    <div style="margin-top:10px;">
+      <textarea bind:value={bulkLines} rows="3" placeholder="Smart bulk import (auto-detects JSON, CSV, host:port:user:pass, user:pass@host:port, socks5://...):&#10;1.2.3.4:8080:user:pass&#10;socks5://user:pass@1.2.3.4:1080|US" style="width:100%"></textarea>
+      <div style="display:flex;justify-content:flex-end;margin-top:6px;">
+        <button class="btn-secondary btn-sm" on:click={importBulkProxies} disabled={!bulkLines.trim() || bulkImporting}>
+          {bulkImporting ? 'Importing...' : 'Bulk Import Proxies'}
+        </button>
+      </div>
     </div>
     {#if errorMessage}
       <div class="error-text">{errorMessage}</div>
@@ -205,7 +287,11 @@
           <span class="proxy-server font-mono">{proxy.server}</span>
           <span class="proxy-meta">
             <span style="color: {statusColor(proxy.status)}">{proxy.status}</span>
+            {#if proxy.providerName}| {proxy.providerName}{/if}
+            {#if proxy.proxyType}| {proxy.proxyType}{/if}
             {#if proxy.geo}| {proxy.geo}{/if}
+            {#if proxy.exitIp}| IP {proxy.exitIp}{/if}
+            {#if proxy.activeReservations}| leased {proxy.activeReservations}x{/if}
             | {proxy.latency}ms
             | {(proxy.successRate * 100).toFixed(0)}% success
             | used {proxy.totalUsed}x
@@ -217,7 +303,12 @@
             {/if}
           </span>
         </div>
-        <button class="btn-danger btn-sm" on:click={() => removeProxy(proxy.id)}>Del</button>
+        <div style="display:flex;gap:6px;">
+          <button class="btn-secondary btn-sm" on:click={() => testOneProxy(proxy.id)} disabled={testingId === proxy.id}>
+            {testingId === proxy.id ? '...' : 'Test'}
+          </button>
+          <button class="btn-danger btn-sm" on:click={() => removeProxy(proxy.id)}>Del</button>
+        </div>
       </div>
     {:else}
       <p class="text-muted" style="text-align: center; padding: 20px;">

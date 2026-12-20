@@ -212,7 +212,7 @@ func TestManagerPruneIdle(t *testing.T) {
 	}
 }
 
-// TestManagerDifferentUpstreamsGetDifferentEndpoints verifies distinct proxies get distinct endpoints.
+// TestManagerDifferentUpstreamsGetDifferentEndpoints verifies distinct proxies share one multiplexed socket with distinct credentials.
 func TestManagerDifferentUpstreamsGetDifferentEndpoints(t *testing.T) {
 	m := NewManager(time.Minute)
 	defer m.Stop()
@@ -229,11 +229,17 @@ func TestManagerDifferentUpstreamsGetDifferentEndpoints(t *testing.T) {
 		t.Fatalf("Endpoint cfg2: %v", err)
 	}
 
-	if ep1.Server == ep2.Server {
-		t.Errorf("expected distinct endpoints, both got %q", ep1.Server)
+	if ep1.Server != ep2.Server {
+		t.Errorf("expected single multiplexed listener, got %q and %q", ep1.Server, ep2.Server)
+	}
+	if ep1.Username == ep2.Username || ep1.Password == ep2.Password {
+		t.Errorf("expected distinct local credentials for distinct upstreams")
 	}
 
 	stats := m.Stats()
+	if !stats.Multiplexed {
+		t.Errorf("expected Multiplexed=true")
+	}
 	if stats.ActiveEndpoints != 2 {
 		t.Errorf("expected 2 active endpoints, got %d", stats.ActiveEndpoints)
 	}

@@ -17,5 +17,6 @@ func (db *DB) UpdateProxyRateLimit(ctx context.Context, id string, maxRequestsPe
 	if n == 0 {
 		return fmt.Errorf("proxy %s not found", id)
 	}
+	db.bumpProxyVersion()
 	return nil
 }

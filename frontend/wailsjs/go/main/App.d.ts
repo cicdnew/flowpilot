@@ -10,7 +10,15 @@ export function AddProxy(arg1:string,arg2:string,arg3:string,arg4:string,arg5:st
 
 export function AddProxyWithRateLimit(arg1:string,arg2:string,arg3:string,arg4:string,arg5:string,arg6:number):Promise<models.Proxy>;
 
+export function BulkAddProxies(arg1:Array<main.BulkProxyInput>):Promise<Array<models.Proxy>>;
+
 export function CancelTask(arg1:string):Promise<void>;
+
+export function CheckProxiesHealth():Promise<main.ProxyCheckResult>;
+
+export function CheckProxyHealth(arg1:string):Promise<models.Proxy>;
+
+export function ClearBrowserHistory(arg1:string):Promise<void>;
 
 export function ClearLogs():Promise<void>;
 
@@ -21,6 +29,10 @@ export function CreateAlertRule(arg1:models.AlertRule):Promise<void>;
 export function CreateBatch(arg1:Array<models.BatchTaskInput>,arg2:boolean):Promise<Array<models.Task>>;
 
 export function CreateBatchFromFlow(arg1:models.AdvancedBatchInput):Promise<models.BatchGroup>;
+
+export function CreateBatchWithOptions(arg1:Array<models.BatchTaskInput>,arg2:boolean,arg3:boolean,arg4:boolean):Promise<models.BatchGroup>;
+
+export function CreateBrowserProfile(arg1:string):Promise<models.BrowserProfile>;
 
 export function CreateProxyRoutingPreset(arg1:string,arg2:string,arg3:string,arg4:boolean):Promise<models.ProxyRoutingPreset>;
 
@@ -38,6 +50,10 @@ export function CreateVisualBaseline(arg1:string,arg2:string,arg3:string):Promis
 
 export function DeleteAlertRule(arg1:string):Promise<void>;
 
+export function DeleteBrowserHistoryEntry(arg1:string,arg2:string):Promise<void>;
+
+export function DeleteBrowserProfile(arg1:string):Promise<void>;
+
 export function DeleteCaptchaConfig(arg1:string):Promise<void>;
 
 export function DeleteProxy(arg1:string):Promise<void>;
@@ -53,6 +69,10 @@ export function DeleteTask(arg1:string):Promise<void>;
 export function DeleteVisualBaseline(arg1:string):Promise<void>;
 
 export function ExportBatchLogs(arg1:string):Promise<string>;
+
+export function ExportBrowserHistory(arg1:string,arg2:string,arg3:string):Promise<string>;
+
+export function ExportBrowserHistoryDialog(arg1:string,arg2:string):Promise<string>;
 
 export function ExportFlow(arg1:string):Promise<string>;
 
@@ -72,6 +92,10 @@ export function GetAuditTrail(arg1:string,arg2:number):Promise<Array<models.Task
 
 export function GetBatchProgress(arg1:string):Promise<models.BatchProgress>;
 
+export function GetBrowserHistory(arg1:string,arg2:string,arg3:number):Promise<models.BrowserHistoryList>;
+
+export function GetBrowserProfileSeedConfig():Promise<main.BrowserProfileSeedConfig>;
+
 export function GetCaptchaConfig():Promise<models.CaptchaConfig>;
 
 export function GetEnhancedPrometheusMetrics():Promise<string>;
@@ -86,17 +110,25 @@ export function GetLogsByLevel(arg1:string,arg2:number):Promise<Array<monitoring
 
 export function GetLogsByTaskID(arg1:string,arg2:number):Promise<Array<monitoring.LogEntry>>;
 
+export function GetManualBrowserStatus():Promise<models.ManualBrowserStatus>;
+
 export function GetMonitoringMetrics():Promise<monitoring.RepeatTaskMetrics>;
+
+export function GetObservabilitySnapshot():Promise<main.ObservabilitySnapshot>;
 
 export function GetPrometheusMetrics():Promise<string>;
 
 export function GetQueueMetrics():Promise<models.QueueMetrics>;
+
+export function GetRecentErrors(arg1:number):Promise<Array<string>>;
 
 export function GetRecentLogs(arg1:number):Promise<Array<monitoring.LogEntry>>;
 
 export function GetRecordedFlow(arg1:string):Promise<models.RecordedFlow>;
 
 export function GetRunningCount():Promise<number>;
+
+export function GetRuntimeConfig():Promise<main.RuntimeConfig>;
 
 export function GetSchedule(arg1:string):Promise<models.Schedule>;
 
@@ -110,7 +142,13 @@ export function GetTaskStats():Promise<Record<string, number>>;
 
 export function GetVisualDiff(arg1:string):Promise<models.VisualDiff>;
 
+export function ImportBrowserHistory(arg1:string,arg2:string,arg3:string,arg4:boolean,arg5:boolean):Promise<models.BrowserProfileImportResult>;
+
+export function ImportBrowserHistoryDialog(arg1:string,arg2:string,arg3:boolean,arg4:boolean):Promise<models.BrowserProfileImportResult>;
+
 export function ImportFlow(arg1:string):Promise<Array<models.Task>>;
+
+export function ImportFlowFromDialog():Promise<main.FlowImportResult>;
 
 export function ImportFlowWithWarnings(arg1:string):Promise<main.FlowImportResult>;
 
@@ -118,15 +156,21 @@ export function ImportTask(arg1:string):Promise<models.Task>;
 
 export function IsRecording():Promise<boolean>;
 
+export function LaunchManualBrowser(arg1:models.ManualBrowserLaunchInput):Promise<models.ManualBrowserStatus>;
+
 export function ListAlertFirings(arg1:string,arg2:number):Promise<Array<models.AlertFiring>>;
 
 export function ListAlertRules():Promise<Array<models.AlertRule>>;
 
 export function ListBatchGroups():Promise<Array<models.BatchGroup>>;
 
+export function ListBrowserProfiles():Promise<Array<models.BrowserProfile>>;
+
 export function ListCaptchaConfigs():Promise<Array<models.CaptchaConfig>>;
 
 export function ListDOMSnapshots(arg1:string):Promise<Array<models.DOMSnapshot>>;
+
+export function ListPlugins():Promise<main.PluginStatus>;
 
 export function ListProxies():Promise<Array<models.Proxy>>;
 
@@ -160,9 +204,15 @@ export function ParseBatchURLs(arg1:string,arg2:boolean):Promise<Array<string>>;
 
 export function PauseBatch(arg1:string):Promise<void>;
 
-export function PlayRecordedFlow(arg1:string,arg2:string,arg3:boolean,arg4:number,arg5:models.TaskLoggingPolicy):Promise<models.Task>;
+export function PlayRecordedFlow(arg1:string,arg2:string,arg3:number,arg4:models.TaskLoggingPolicy):Promise<models.Task>;
+
+export function PlayRecordedFlowFull(arg1:string,arg2:string,arg3:number,arg4:models.TaskLoggingPolicy,arg5:models.ProxyConfig,arg6:boolean,arg7:string,arg8:boolean):Promise<models.Task>;
+
+export function PlayRecordedFlowWithOptions(arg1:string,arg2:string,arg3:number,arg4:models.TaskLoggingPolicy,arg5:models.ProxyConfig,arg6:boolean):Promise<models.Task>;
 
 export function PurgeOldData(arg1:number):Promise<number>;
+
+export function ReloadPlugins():Promise<main.PluginStatus>;
 
 export function ResumeBatch(arg1:string):Promise<void>;
 
@@ -172,11 +222,15 @@ export function SaveCaptchaConfig(arg1:string,arg2:string):Promise<models.Captch
 
 export function SaveDOMSnapshot(arg1:models.DOMSnapshot):Promise<void>;
 
+export function SetDefaultBrowserProfile(arg1:string):Promise<void>;
+
 export function StartAllPending():Promise<void>;
 
 export function StartRecording(arg1:string):Promise<void>;
 
 export function StartTask(arg1:string):Promise<void>;
+
+export function StopManualBrowser():Promise<void>;
 
 export function StopRecording():Promise<Array<models.RecordedStep>>;
 
@@ -188,8 +242,14 @@ export function ToggleSchedule(arg1:string,arg2:boolean):Promise<void>;
 
 export function UpdateAlertRule(arg1:models.AlertRule):Promise<void>;
 
+export function UpdateBrowserProfileSeedConfig(arg1:main.BrowserProfileSeedConfig):Promise<main.BrowserProfileSeedConfig>;
+
 export function UpdateRecordedFlow(arg1:models.RecordedFlow):Promise<void>;
+
+export function UpdateRuntimeConfig(arg1:main.RuntimeConfig):Promise<main.RuntimeConfig>;
 
 export function UpdateSchedule(arg1:string,arg2:main.ScheduleParams,arg3:boolean):Promise<void>;
 
 export function UpdateTask(arg1:string,arg2:database.TaskUpdateParams,arg3:number):Promise<void>;
+
+export function WaitForBatch(arg1:string,arg2:number):Promise<models.BatchProgress>;

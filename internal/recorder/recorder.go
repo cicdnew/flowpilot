@@ -7,6 +7,8 @@ import (
 	"sync"
 	"time"
 
+	"flowpilot/internal/browser"
+	"flowpilot/internal/logs"
 	"flowpilot/internal/models"
 
 	"github.com/chromedp/cdproto/network"
@@ -14,8 +16,6 @@ import (
 	"github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/cdproto/target"
 	"github.com/chromedp/chromedp"
-
-	"flowpilot/internal/logs"
 )
 
 // EventHandler is called when a new step is recorded during a browser session.
@@ -44,14 +44,7 @@ func New(parentCtx context.Context, flowID string, handler EventHandler) *Record
 }
 
 func (r *Recorder) Start(url string) error {
-	opts := make([]chromedp.ExecAllocatorOption, len(chromedp.DefaultExecAllocatorOptions))
-	copy(opts, chromedp.DefaultExecAllocatorOptions[:])
-
-	opts = append(opts,
-		chromedp.Flag("headless", false),
-		chromedp.Flag("disable-gpu", true),
-		chromedp.Flag("enable-unsafe-swiftshader", true),
-	)
+	opts := browser.HeadedAllocatorOptions()
 
 	r.allocCtx, r.allocCancel = chromedp.NewExecAllocator(r.parentCtx, opts...)
 	r.browserCtx, r.browserCancel = chromedp.NewContext(r.allocCtx)

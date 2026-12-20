@@ -12,7 +12,6 @@ import (
 	"flowpilot/internal/validation"
 
 	"github.com/google/uuid"
-	wailsRuntime "github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
 func (a *App) StartRecording(url string) error {
@@ -38,7 +37,7 @@ func (a *App) StartRecording(url string) error {
 		a.recorderMu.Lock()
 		a.recordedSteps = append(a.recordedSteps, step)
 		a.recorderMu.Unlock()
-		wailsRuntime.EventsEmit(a.ctx, "recorder:step", step)
+		safeWailsEmit(a.ctx, "recorder:step", step)
 	})
 	a.recorderCancel = recCancel
 
@@ -56,7 +55,7 @@ func (a *App) StartRecording(url string) error {
 	}
 
 	a.activeRecorder.SetWSCallback(func(log models.WebSocketLog) {
-		wailsRuntime.EventsEmit(a.ctx, "recorder:websocket", log)
+		safeWailsEmit(a.ctx, "recorder:websocket", log)
 	})
 
 	logInfof(a.ctx, "Recording started for flow %s at %s", flowID, url)
@@ -107,7 +106,15 @@ func (a *App) StopRecording() ([]models.RecordedStep, error) {
 	return steps, nil
 }
 
-func (a *App) PlayRecordedFlow(flowID, url string, headless bool, timeout int, loggingPolicy *models.TaskLoggingPolicy) (*models.Task, error) {
+func (a *App) PlayRecordedFlow(flowID, url string, timeout int, loggingPolicy *models.TaskLoggingPolicy) (*models.Task, error) {
+	return a.PlayRecordedFlowWithOptions(flowID, url, timeout, loggingPolicy, models.ProxyConfig{}, false)
+}
+
+func (a *App) PlayRecordedFlowWithOptions(flowID, url string, timeout int, loggingPolicy *models.TaskLoggingPolicy, proxyCfg models.ProxyConfig, isolatedBrowser bool) (*models.Task, error) {
+	return a.PlayRecordedFlowFull(flowID, url, timeout, loggingPolicy, proxyCfg, isolatedBrowser, "", false)
+}
+
+func (a *App) PlayRecordedFlowFull(flowID, url string, timeout int, loggingPolicy *models.TaskLoggingPolicy, proxyCfg models.ProxyConfig, isolatedBrowser bool, browserProfileID string, skipHistorySeed bool) (*models.Task, error) {
 	if err := a.ready(); err != nil {
 		return nil, err
 	}
@@ -126,19 +133,25 @@ func (a *App) PlayRecordedFlow(flowID, url string, headless bool, timeout int, l
 	if err := validation.ValidateTask(flow.Name, url, steps, models.PriorityNormal, false); err != nil {
 		return nil, fmt.Errorf("play flow: %w", err)
 	}
+	if err := validation.ValidateProxyConfig(proxyCfg); err != nil {
+		return nil, fmt.Errorf("play flow: %w", err)
+	}
 
 	task := models.Task{
-		ID:         uuid.New().String(),
-		Name:       "Playback: " + flow.Name,
-		URL:        url,
-		Steps:      steps,
-		Priority:   models.PriorityNormal,
-		Status:     models.TaskStatusPending,
-		MaxRetries: models.DefaultMaxRetries,
-		Headless:   headless,
-		FlowID:     flowID,
-		Timeout:    timeout,
-		CreatedAt:  time.Now(),
+		ID:               uuid.New().String(),
+		Name:             "Playback: " + flow.Name,
+		URL:              url,
+		Steps:            steps,
+		Proxy:            proxyCfg,
+		Priority:         models.PriorityNormal,
+		Status:           models.TaskStatusPending,
+		MaxRetries:       models.DefaultMaxRetries,
+		FlowID:           flowID,
+		Timeout:          timeout,
+		IsolatedBrowser:  isolatedBrowser || proxyCfg.Unique,
+		BrowserProfileID: browserProfileID,
+		SkipHistorySeed:  skipHistorySeed,
+		CreatedAt:        time.Now(),
 		LoggingPolicy: func() *models.TaskLoggingPolicy {
 			if loggingPolicy != nil {
 				return loggingPolicy

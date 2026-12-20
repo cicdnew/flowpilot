@@ -1744,42 +1744,6 @@ func TestUpdateTaskNotFound(t *testing.T) {
 	}
 }
 
-// --- Headless field Tests ---
-
-func TestTaskHeadlessField(t *testing.T) {
-	db := setupTestDB(t)
-
-	task := makeTask("headless-1", "Headless Task")
-	task.Headless = true
-	if err := db.CreateTask(context.Background(), task); err != nil {
-		t.Fatalf("CreateTask headless=true: %v", err)
-	}
-
-	got, err := db.GetTask(context.Background(), "headless-1")
-	if err != nil {
-		t.Fatalf("GetTask: %v", err)
-	}
-	if !got.Headless {
-		t.Error("Headless should be true")
-	}
-
-	task2 := makeTask("headless-2", "Non-Headless Task")
-	task2.Headless = false
-	if err := db.CreateTask(context.Background(), task2); err != nil {
-		t.Fatalf("CreateTask headless=false: %v", err)
-	}
-
-	got2, err := db.GetTask(context.Background(), "headless-2")
-	if err != nil {
-		t.Fatalf("GetTask: %v", err)
-	}
-	if got2.Headless {
-		t.Error("Headless should be false")
-	}
-}
-
-// --- PurgeOldRecords comprehensive test ---
-
 // --- UpdateTask on Failed Task (allowed) ---
 
 func TestUpdateTaskOnFailedTask(t *testing.T) {
@@ -2981,7 +2945,6 @@ func makeSchedule(id, name string) models.Schedule {
 			Password: "pass",
 		},
 		Priority:  models.PriorityNormal,
-		Headless:  true,
 		Tags:      []string{"sched-test"},
 		Enabled:   true,
 		NextRunAt: &next,
@@ -3017,9 +2980,6 @@ func TestCreateSchedule(t *testing.T) {
 	}
 	if !got.Enabled {
 		t.Error("expected Enabled=true")
-	}
-	if !got.Headless {
-		t.Error("expected Headless=true")
 	}
 	if got.ProxyConfig.Username != "user" {
 		t.Errorf("proxy username: got %q, want %q", got.ProxyConfig.Username, "user")
@@ -4240,5 +4200,51 @@ func TestFinalizeTaskFailureWithDataDB(t *testing.T) {
 	_ = db.UpdateTaskStatus(ctx, "t1", models.TaskStatusRunning, "")
 	if err := db.FinalizeTaskFailure(ctx, "t1", "error msg", nil, nil); err != nil {
 		t.Fatalf("FinalizeTaskFailure with data: %v", err)
+	}
+}
+
+func TestLegacyHeadlessColumnsCompatibleOnReopen(t *testing.T) {
+	crypto.ResetForTest()
+	t.Cleanup(crypto.ResetForTest)
+	dir := t.TempDir()
+	if err := crypto.InitKey(dir); err != nil {
+		t.Fatalf("InitKey: %v", err)
+	}
+	dbPath := filepath.Join(dir, "legacy.db")
+	db, err := New(dbPath)
+	if err != nil {
+		t.Fatalf("New initial DB: %v", err)
+	}
+	if _, err := db.Conn().Exec(`ALTER TABLE tasks ADD COLUMN headless INTEGER DEFAULT 1`); err != nil {
+		db.Close()
+		t.Fatalf("add legacy tasks.headless: %v", err)
+	}
+	if _, err := db.Conn().Exec(`ALTER TABLE schedules ADD COLUMN headless INTEGER DEFAULT 1`); err != nil {
+		db.Close()
+		t.Fatalf("add legacy schedules.headless: %v", err)
+	}
+	db.Close()
+
+	reopened, err := New(dbPath)
+	if err != nil {
+		t.Fatalf("reopen legacy DB: %v", err)
+	}
+	defer reopened.Close()
+
+	ctx := context.Background()
+	task := makeTask("legacy-task-1", "Legacy Task")
+	if err := reopened.CreateTask(ctx, task); err != nil {
+		t.Fatalf("CreateTask on legacy schema: %v", err)
+	}
+	if _, err := reopened.GetTask(ctx, "legacy-task-1"); err != nil {
+		t.Fatalf("GetTask on legacy schema: %v", err)
+	}
+
+	sched := makeSchedule("legacy-sched-1", "Legacy Sched")
+	if err := reopened.CreateSchedule(ctx, sched); err != nil {
+		t.Fatalf("CreateSchedule on legacy schema: %v", err)
+	}
+	if _, err := reopened.GetSchedule(ctx, "legacy-sched-1"); err != nil {
+		t.Fatalf("GetSchedule on legacy schema: %v", err)
 	}
 }

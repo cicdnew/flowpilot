@@ -12,25 +12,27 @@ import (
 	"flowpilot/internal/models"
 )
 
+const scheduleColumns = `id, name, cron_expr, flow_id, url, proxy_server, proxy_username, proxy_password, proxy_geo, proxy_protocol, proxy_fallback, proxy_unique, priority, tags, enabled, last_run_at, next_run_at, created_at, updated_at`
+
 func (db *DB) scanSchedule(row scanner) (*models.Schedule, error) {
 	var s models.Schedule
 	var tagsJSON string
-	var headlessInt, enabledInt int
+	var enabledInt, proxyUniqueInt int
 	var lastRunAt, nextRunAt sql.NullTime
 
 	err := row.Scan(
 		&s.ID, &s.Name, &s.CronExpr, &s.FlowID, &s.URL,
 		&s.ProxyConfig.Server, &s.ProxyConfig.Username, &s.ProxyConfig.Password,
-		&s.ProxyConfig.Geo, &s.ProxyConfig.Protocol,
-		&s.Priority, &headlessInt, &tagsJSON, &enabledInt,
+		&s.ProxyConfig.Geo, &s.ProxyConfig.Protocol, &s.ProxyConfig.Fallback, &proxyUniqueInt,
+		&s.Priority, &tagsJSON, &enabledInt,
 		&lastRunAt, &nextRunAt, &s.CreatedAt, &s.UpdatedAt,
 	)
 	if err != nil {
 		return nil, err
 	}
 
-	s.Headless = headlessInt != 0
 	s.Enabled = enabledInt != 0
+	s.ProxyConfig.Unique = proxyUniqueInt != 0
 
 	if lastRunAt.Valid {
 		s.LastRunAt = &lastRunAt.Time
@@ -78,21 +80,17 @@ func (db *DB) CreateSchedule(ctx context.Context, s models.Schedule) error {
 		return fmt.Errorf("encrypt schedule proxy password: %w", err)
 	}
 
-	headless := 1
-	if !s.Headless {
-		headless = 0
-	}
 	enabled := 1
 	if !s.Enabled {
 		enabled = 0
 	}
 
 	_, err = db.conn.ExecContext(ctx, `
-		INSERT INTO schedules (id, name, cron_expr, flow_id, url, proxy_server, proxy_username, proxy_password, proxy_geo, proxy_protocol, priority, headless, tags, enabled, last_run_at, next_run_at, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		INSERT INTO schedules (id, name, cron_expr, flow_id, url, proxy_server, proxy_username, proxy_password, proxy_geo, proxy_protocol, proxy_fallback, proxy_unique, priority, tags, enabled, last_run_at, next_run_at, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		s.ID, s.Name, s.CronExpr, s.FlowID, s.URL,
-		s.ProxyConfig.Server, encUsername, encPassword, s.ProxyConfig.Geo, string(s.ProxyConfig.Protocol),
-		s.Priority, headless, string(tagsJSON), enabled,
+		s.ProxyConfig.Server, encUsername, encPassword, s.ProxyConfig.Geo, string(s.ProxyConfig.Protocol), string(s.ProxyConfig.Fallback), boolToInt(s.ProxyConfig.Unique),
+		s.Priority, string(tagsJSON), enabled,
 		s.LastRunAt, s.NextRunAt, s.CreatedAt, s.UpdatedAt,
 	)
 	if err != nil {
@@ -102,9 +100,7 @@ func (db *DB) CreateSchedule(ctx context.Context, s models.Schedule) error {
 }
 
 func (db *DB) GetSchedule(ctx context.Context, id string) (*models.Schedule, error) {
-	row := db.readConn.QueryRowContext(ctx, `
-		SELECT id, name, cron_expr, flow_id, url, proxy_server, proxy_username, proxy_password, proxy_geo, proxy_protocol, priority, headless, tags, enabled, last_run_at, next_run_at, created_at, updated_at
-		FROM schedules WHERE id = ?`, id)
+	row := db.readConn.QueryRowContext(ctx, `SELECT `+scheduleColumns+` FROM schedules WHERE id = ?`, id)
 	s, err := db.scanSchedule(row)
 	if err != nil {
 		return nil, fmt.Errorf("get schedule %s: %w", id, err)
@@ -113,9 +109,7 @@ func (db *DB) GetSchedule(ctx context.Context, id string) (*models.Schedule, err
 }
 
 func (db *DB) ListSchedules(ctx context.Context) ([]models.Schedule, error) {
-	rows, err := db.readConn.QueryContext(ctx, `
-		SELECT id, name, cron_expr, flow_id, url, proxy_server, proxy_username, proxy_password, proxy_geo, proxy_protocol, priority, headless, tags, enabled, last_run_at, next_run_at, created_at, updated_at
-		FROM schedules ORDER BY created_at DESC`)
+	rows, err := db.readConn.QueryContext(ctx, `SELECT `+scheduleColumns+` FROM schedules ORDER BY created_at DESC`)
 	if err != nil {
 		return nil, fmt.Errorf("query schedules: %w", err)
 	}
@@ -150,21 +144,17 @@ func (db *DB) UpdateSchedule(ctx context.Context, s models.Schedule) error {
 		return fmt.Errorf("encrypt schedule proxy password: %w", err)
 	}
 
-	headless := 1
-	if !s.Headless {
-		headless = 0
-	}
 	enabled := 1
 	if !s.Enabled {
 		enabled = 0
 	}
 
 	res, err := db.conn.ExecContext(ctx, `
-		UPDATE schedules SET name = ?, cron_expr = ?, flow_id = ?, url = ?, proxy_server = ?, proxy_username = ?, proxy_password = ?, proxy_geo = ?, proxy_protocol = ?, priority = ?, headless = ?, tags = ?, enabled = ?, next_run_at = ?, updated_at = ?
+		UPDATE schedules SET name = ?, cron_expr = ?, flow_id = ?, url = ?, proxy_server = ?, proxy_username = ?, proxy_password = ?, proxy_geo = ?, proxy_protocol = ?, proxy_fallback = ?, proxy_unique = ?, priority = ?, tags = ?, enabled = ?, next_run_at = ?, updated_at = ?
 		WHERE id = ?`,
 		s.Name, s.CronExpr, s.FlowID, s.URL,
-		s.ProxyConfig.Server, encUsername, encPassword, s.ProxyConfig.Geo, string(s.ProxyConfig.Protocol),
-		s.Priority, headless, string(tagsJSON), enabled, s.NextRunAt, s.UpdatedAt,
+		s.ProxyConfig.Server, encUsername, encPassword, s.ProxyConfig.Geo, string(s.ProxyConfig.Protocol), string(s.ProxyConfig.Fallback), boolToInt(s.ProxyConfig.Unique),
+		s.Priority, string(tagsJSON), enabled, s.NextRunAt, s.UpdatedAt,
 		s.ID,
 	)
 	if err != nil {
@@ -196,10 +186,7 @@ func (db *DB) DeleteSchedule(ctx context.Context, id string) error {
 }
 
 func (db *DB) ListDueSchedules(ctx context.Context, now time.Time) ([]models.Schedule, error) {
-	rows, err := db.readConn.QueryContext(ctx, `
-		SELECT id, name, cron_expr, flow_id, url, proxy_server, proxy_username, proxy_password, proxy_geo, proxy_protocol, priority, headless, tags, enabled, last_run_at, next_run_at, created_at, updated_at
-		FROM schedules WHERE enabled = 1 AND next_run_at <= ?
-		ORDER BY next_run_at ASC`, now)
+	rows, err := db.readConn.QueryContext(ctx, `SELECT `+scheduleColumns+` FROM schedules WHERE enabled = 1 AND next_run_at <= ? ORDER BY next_run_at ASC`, now)
 	if err != nil {
 		return nil, fmt.Errorf("query due schedules: %w", err)
 	}

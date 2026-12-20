@@ -52,14 +52,18 @@ func (a *App) GetSystemHealth() monitoring.HealthStatus {
 			return monitoring.Component{Status: "healthy", Message: "Running"}
 		},
 		"browser_pool": func() monitoring.Component {
-			if a.pool == nil {
+			stats := a.getSharedPoolMetrics()
+			proxyStats := a.getProxyPoolMetrics()
+			if a.pool == nil && stats.MaxBrowsers == 0 && proxyStats.IsolatedBrowsers == 0 {
 				return monitoring.Component{Status: "degraded", Message: "Browser pool not initialized"}
 			}
-			stats := a.pool.Stats()
-			if stats.TotalBrowsers > stats.MaxBrowsers {
+			if stats.MaxBrowsers > 0 && stats.TotalBrowsers > stats.MaxBrowsers {
 				return monitoring.Component{Status: "degraded", Message: "Browser pool over capacity"}
 			}
-			return monitoring.Component{Status: "healthy"}
+			return monitoring.Component{
+				Status:  "healthy",
+				Message: fmt.Sprintf("isolated=%d pooled=%d proxy_pools=%d", proxyStats.IsolatedBrowsers, stats.TotalBrowsers, proxyStats.Pools),
+			}
 		},
 		"proxy_manager": func() monitoring.Component {
 			if a.proxyManager == nil {
@@ -345,7 +349,8 @@ func (a *App) buildAlertRule(r models.AlertRule) monitoring.AlertRule {
 		case "eq":
 			return val == r.Threshold
 		case "rate_gt":
-			return val > r.Threshold
+			rate, ok := m.GetMetricRate(r.Metric)
+			return ok && rate > r.Threshold
 		default:
 			return false
 		}

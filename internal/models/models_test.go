@@ -332,31 +332,6 @@ func TestFlowToTaskStepsPreservesOrder(t *testing.T) {
 	}
 }
 
-// --- BatchHeadless Tests ---
-
-func TestBatchHeadlessDefault(t *testing.T) {
-	input := AdvancedBatchInput{}
-	if !input.BatchHeadless() {
-		t.Error("BatchHeadless should default to true when Headless is nil")
-	}
-}
-
-func TestBatchHeadlessTrue(t *testing.T) {
-	val := true
-	input := AdvancedBatchInput{Headless: &val}
-	if !input.BatchHeadless() {
-		t.Error("BatchHeadless should be true when set to true")
-	}
-}
-
-func TestBatchHeadlessFalse(t *testing.T) {
-	val := false
-	input := AdvancedBatchInput{Headless: &val}
-	if input.BatchHeadless() {
-		t.Error("BatchHeadless should be false when set to false")
-	}
-}
-
 // --- ErrorCode Constants Tests ---
 
 func TestErrorCodeConstants(t *testing.T) {

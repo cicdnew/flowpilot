@@ -271,3 +271,32 @@ func TestCreateRepeatedTasksWithIndexVar(t *testing.T) {
 		}
 	}
 }
+
+func TestCreateRepeatedTasksUniqueProxyAndIsolation(t *testing.T) {
+	db := setupTestDB(t)
+	engine := New(db)
+	ctx := context.Background()
+
+	input := models.RepeatTaskInput{
+		Name:               "Isolated #{{index}}",
+		URL:                "https://example.com/{{n}}",
+		Steps:              []models.TaskStep{{Action: models.ActionNavigate, Value: "https://example.com/{{n}}"}},
+		Repeat:             models.RepeatConfig{Mode: models.RepeatModeCounter, VarName: "n", StartVal: 1, EndVal: 3, Step: 1},
+		Priority:           5,
+		UniqueProxyPerTask: true,
+		IsolatedProcess:    true,
+	}
+
+	_, tasks, err := engine.CreateRepeatedTasks(ctx, input)
+	if err != nil {
+		t.Fatalf("CreateRepeatedTasks: %v", err)
+	}
+	if len(tasks) != 3 {
+		t.Fatalf("tasks = %d, want 3", len(tasks))
+	}
+	for i, tk := range tasks {
+		if !tk.Proxy.Unique || !tk.IsolatedBrowser {
+			t.Fatalf("task %d expected unique proxy and isolated browser: %+v isolated=%v", i, tk.Proxy, tk.IsolatedBrowser)
+		}
+	}
+}

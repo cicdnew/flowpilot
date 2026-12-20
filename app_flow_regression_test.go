@@ -23,7 +23,7 @@ func TestPlayRecordedFlowPropagatesTimeoutAndLoggingPolicy(t *testing.T) {
 		MaxExecutionLogs:   42,
 	}
 
-	task, err := app.PlayRecordedFlow(flow.ID, "https://override.chhotu-bin.infy.uk", true, 45, loggingPolicy)
+	task, err := app.PlayRecordedFlow(flow.ID, "https://override.chhotu-bin.infy.uk", 45, loggingPolicy)
 	if err != nil {
 		t.Fatalf("PlayRecordedFlow: %v", err)
 	}

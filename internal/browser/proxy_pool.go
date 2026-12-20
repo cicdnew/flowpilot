@@ -1,7 +1,8 @@
 package browser
 
 import (
-	"context"
+	"crypto/sha256"
+	"fmt"
 
 	"flowpilot/internal/models"
 
@@ -24,35 +25,63 @@ func (p *BrowserPool) Options() []chromedp.ExecAllocatorOption {
 }
 
 func proxyPoolKey(proxyConfig models.ProxyConfig) string {
-	return string(proxyConfig.Protocol) + "://" + proxyConfig.Server
+	base := string(proxyConfig.Protocol) + "://" + proxyConfig.Server
+	if proxyConfig.Username == "" && proxyConfig.Password == "" {
+		return base
+	}
+	sum := sha256.Sum256([]byte(proxyConfig.Username + "\x00" + proxyConfig.Password))
+	return fmt.Sprintf("%s#%x", base, sum[:6])
 }
 
-func (r *Runner) getPoolForProxy(ctx context.Context, proxyConfig models.ProxyConfig) (*BrowserPool, error) {
+func (r *Runner) getPoolForProxy(proxyConfig models.ProxyConfig) *BrowserPool {
 	r.mu.Lock()
 	basePool := r.pool
-	if proxyConfig.Server == "" || basePool == nil {
+	if basePool == nil {
 		r.mu.Unlock()
-		return basePool, nil
+		return nil
+	}
+	if proxyConfig.Server == "" {
+		r.mu.Unlock()
+		return basePool
 	}
 	if r.proxyPools == nil {
 		r.proxyPools = make(map[string]*BrowserPool)
 	}
 	key := proxyPoolKey(proxyConfig)
 	if pool := r.proxyPools[key]; pool != nil {
+		pool.TouchActivity()
 		r.mu.Unlock()
-		return pool, nil
+		return pool
+	}
+	evicted := make([]*BrowserPool, 0)
+	for existingKey, existingPool := range r.proxyPools {
+		if existingPool.IdleEmptyDuration() > existingPool.Config().IdleTimeout {
+			evicted = append(evicted, existingPool)
+			delete(r.proxyPools, existingKey)
+		}
 	}
 	cfg := basePool.Config()
 	opts := basePool.Options()
-	proxyAddr := proxyConfig.Server
-	if proxyConfig.Protocol != "" && proxyConfig.Protocol != models.ProxyHTTP {
-		proxyAddr = string(proxyConfig.Protocol) + "://" + proxyConfig.Server
-	}
-	opts = append(opts, chromedp.ProxyServer(proxyAddr))
+	opts = append(opts, chromedp.ProxyServer(formatProxyAddress(proxyConfig)))
 	pool := NewBrowserPool(cfg, opts)
 	r.proxyPools[key] = pool
 	r.mu.Unlock()
-	return pool, nil
+	for _, oldPool := range evicted {
+		oldPool.Stop()
+	}
+	return pool
+}
+
+func formatProxyAddress(proxyConfig models.ProxyConfig) string {
+	proto := proxyConfig.Protocol
+	if proto == models.ProxySOCKS5H {
+		// Chromium resolves DNS remotely for socks5:// and rejects socks5h:// on some builds.
+		proto = models.ProxySOCKS5
+	}
+	if proto != "" && proto != models.ProxyHTTP {
+		return string(proto) + "://" + proxyConfig.Server
+	}
+	return proxyConfig.Server
 }
 
 func (r *Runner) stopProxyPools() {
@@ -69,11 +98,12 @@ func (r *Runner) stopProxyPools() {
 }
 
 type ProxyPoolMetrics struct {
-	Pools         int `json:"pools"`
-	TotalBrowsers int `json:"totalBrowsers"`
-	MaxBrowsers   int `json:"maxBrowsers"`
-	ActiveTabs    int `json:"activeTabs"`
-	IdleBrowsers  int `json:"idleBrowsers"`
+	Pools            int `json:"pools"`
+	TotalBrowsers    int `json:"totalBrowsers"`
+	MaxBrowsers      int `json:"maxBrowsers"`
+	ActiveTabs       int `json:"activeTabs"`
+	IdleBrowsers     int `json:"idleBrowsers"`
+	IsolatedBrowsers int `json:"isolatedBrowsers"`
 }
 
 func (r *Runner) ProxyPoolMetrics() ProxyPoolMetrics {
@@ -84,7 +114,10 @@ func (r *Runner) ProxyPoolMetrics() ProxyPoolMetrics {
 	}
 	r.mu.Unlock()
 
-	metrics := ProxyPoolMetrics{Pools: len(pools)}
+	metrics := ProxyPoolMetrics{
+		Pools:            len(pools),
+		IsolatedBrowsers: int(r.activeIsolated.Load()),
+	}
 	for _, pool := range pools {
 		stats := pool.Stats()
 		metrics.TotalBrowsers += stats.TotalBrowsers

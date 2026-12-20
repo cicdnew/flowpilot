@@ -8,6 +8,8 @@
   import RepeatTaskModal from './components/RepeatTaskModal.svelte';
   import BatchCreateModal from './components/BatchCreateModal.svelte';
   import ProxyPanel from './components/ProxyPanel.svelte';
+  import PluginPanel from './components/PluginPanel.svelte';
+  import ObservabilityPanel from './components/ObservabilityPanel.svelte';
   import RecorderPanel from './components/RecorderPanel.svelte';
   import FlowManager from './components/FlowManager.svelte';
   import BatchFromFlow from './components/BatchFromFlow.svelte';
@@ -15,6 +17,9 @@
   import BatchProgressPanel from './components/BatchProgressPanel.svelte';
   import SchedulePanel from './components/SchedulePanel.svelte';
   import CaptchaSettings from './components/CaptchaSettings.svelte';
+  import RuntimeSettings from './components/RuntimeSettings.svelte';
+  import ManualBrowserSettings from './components/ManualBrowserSettings.svelte';
+  import ProxyProviderSettings from './components/ProxyProviderSettings.svelte';
   import VisualDiffViewer from './components/VisualDiffViewer.svelte';
   import {
     tasks,
@@ -31,7 +36,7 @@
   import { ListTasksPaginated, GetTask, IsRecording, ListRecordedFlows } from '../wailsjs/go/main/App';
   import { EventsOn, EventsOff } from '../wailsjs/runtime/runtime';
 
-  type TabId = 'tasks' | 'proxies' | 'recorder' | 'schedules' | 'visual' | 'settings';
+  type TabId = 'tasks' | 'proxies' | 'recorder' | 'schedules' | 'visual' | 'plugins' | 'observability' | 'settings';
 
   const tabs: Array<{ id: TabId; label: string; description: string }> = [
     { id: 'tasks', label: 'Tasks', description: 'Monitor runs, triage failures, and inspect logs.' },
@@ -39,7 +44,9 @@
     { id: 'recorder', label: 'Recorder', description: 'Capture browser flows and turn them into reusable automations.' },
     { id: 'schedules', label: 'Schedules', description: 'Automate recurring submissions and queue timing.' },
     { id: 'visual', label: 'Visual', description: 'Review baselines and detect UI drift quickly.' },
-    { id: 'settings', label: 'Settings', description: 'Configure captcha and runtime integrations.' },
+    { id: 'observability', label: 'Observability', description: 'Live health, queue, pool, plugin, MCP and step-latency metrics.' },
+    { id: 'plugins', label: 'Plugins', description: 'Inspect installed step-action and hook plugins.' },
+    { id: 'settings', label: 'Settings', description: 'Configure 150+ proxy providers, captcha, and runtime.' },
   ];
 
   let showCreateModal = false;
@@ -262,9 +269,24 @@
         <div class="panel-view">
           <VisualDiffViewer />
         </div>
+      {:else if $activeTab === 'observability'}
+        <div class="panel-view">
+          <ObservabilityPanel />
+        </div>
+      {:else if $activeTab === 'plugins'}
+        <div class="panel-view">
+          <PluginPanel />
+        </div>
       {:else if $activeTab === 'settings'}
         <div class="panel-view">
-          <CaptchaSettings />
+          <div class="settings-scroll">
+            <ProxyProviderSettings />
+            <div class="settings-top-row">
+              <RuntimeSettings />
+              <CaptchaSettings />
+            </div>
+            <ManualBrowserSettings />
+          </div>
         </div>
       {/if}
     </section>
@@ -568,5 +590,22 @@
       width: 100%;
       max-height: 42vh;
     }
+  }
+
+  .settings-scroll {
+    width: 100%;
+    height: 100%;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    padding-bottom: 24px;
+  }
+
+  .settings-top-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 16px;
+    align-items: flex-start;
   }
 </style>

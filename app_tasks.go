@@ -12,23 +12,26 @@ import (
 )
 
 const (
-	errCreateTask    = "create task: %w"
-	errUpdateTaskApp = "update task: %w"
+	errCreateTask      = "create task: %w"
+	errUpdateTaskApp   = "update task: %w"
 	errTaskNotFoundApp = "task %s not found"
 	errTaskIDApp       = "task_id must be a non-empty string"
 )
 
 // CreateTaskParams holds parameters for creating a task.
 type CreateTaskParams struct {
-	Name          string
-	URL           string
-	Steps         []models.TaskStep
-	ProxyConfig   models.ProxyConfig
-	Priority      int
-	AutoStart     bool
-	Tags          []string
-	Timeout       int
-	LoggingPolicy *models.TaskLoggingPolicy
+	Name            string
+	URL             string
+	Steps           []models.TaskStep
+	ProxyConfig     models.ProxyConfig
+	Priority        int
+	AutoStart       bool
+	Tags            []string
+	Timeout          int
+	LoggingPolicy    *models.TaskLoggingPolicy
+	IsolatedBrowser  bool
+	BrowserProfileID string
+	SkipHistorySeed  bool
 }
 
 // validateCreateTaskParams validates all create task parameters (S3776 - reduce complexity)
@@ -43,7 +46,7 @@ func (a *App) validateCreateTaskParams(p CreateTaskParams) error {
 		{"proxy", validation.ValidateProxyConfig(p.ProxyConfig)},
 		{"logging", validation.ValidateTaskLoggingPolicy(p.LoggingPolicy)},
 	}
-	
+
 	for _, check := range checks {
 		if check.err != nil {
 			return fmt.Errorf(errCreateTask, check.err)
@@ -61,18 +64,21 @@ func (a *App) CreateTask(p CreateTaskParams) (*models.Task, error) {
 	}
 
 	task := models.Task{
-		ID:            uuid.New().String(),
-		Name:          p.Name,
-		URL:           p.URL,
-		Steps:         p.Steps,
-		Proxy:         p.ProxyConfig,
-		Priority:      models.TaskPriority(p.Priority),
-		Status:        models.TaskStatusPending,
-		MaxRetries:    models.DefaultMaxRetries,
-		Timeout:       p.Timeout,
-		Tags:          p.Tags,
-		CreatedAt:     time.Now(),
-		LoggingPolicy: p.LoggingPolicy,
+		ID:              uuid.New().String(),
+		Name:            p.Name,
+		URL:             p.URL,
+		Steps:           p.Steps,
+		Proxy:           p.ProxyConfig,
+		Priority:        models.TaskPriority(p.Priority),
+		Status:          models.TaskStatusPending,
+		MaxRetries:      models.DefaultMaxRetries,
+		Timeout:          p.Timeout,
+		Tags:             p.Tags,
+		CreatedAt:        time.Now(),
+		LoggingPolicy:    p.LoggingPolicy,
+		IsolatedBrowser:  p.IsolatedBrowser,
+		BrowserProfileID: p.BrowserProfileID,
+		SkipHistorySeed:  p.SkipHistorySeed,
 	}
 
 	if err := a.db.CreateTask(a.ctx, task); err != nil {
@@ -172,7 +178,7 @@ func (a *App) validateUpdateTaskParams(p database.TaskUpdateParams, priority int
 		{"proxy", validation.ValidateProxyConfig(p.ProxyConfig)},
 		{"logging", validation.ValidateTaskLoggingPolicy(p.LoggingPolicy)},
 	}
-	
+
 	for _, check := range checks {
 		if check.err != nil {
 			return fmt.Errorf(errUpdateTaskApp, check.err)
@@ -235,46 +241,98 @@ func (a *App) GetQueueMetrics() models.QueueMetrics {
 }
 
 func (a *App) CreateBatch(inputs []models.BatchTaskInput, autoStart bool) ([]models.Task, error) {
+	_, created, err := a.createBatchWithOptions(inputs, autoStart, false, false)
+	return created, err
+}
+
+func (a *App) CreateBatchWithOptions(inputs []models.BatchTaskInput, autoStart, uniqueProxyPerTask, isolatedProcess bool) (models.BatchGroup, error) {
+	group, _, err := a.createBatchWithOptions(inputs, autoStart, uniqueProxyPerTask, isolatedProcess)
+	return group, err
+}
+
+func (a *App) createBatchWithOptions(inputs []models.BatchTaskInput, autoStart, uniqueProxyPerTask, isolatedProcess bool) (models.BatchGroup, []models.Task, error) {
 	if err := a.ready(); err != nil {
-		return nil, err
+		return models.BatchGroup{}, nil, err
+	}
+	if len(inputs) == 0 {
+		return models.BatchGroup{}, nil, fmt.Errorf("create batch: at least one task is required")
 	}
 	for i, input := range inputs {
 		if err := validation.ValidateTask(input.Name, input.URL, input.Steps, models.TaskPriority(input.Priority), false); err != nil {
-			return nil, fmt.Errorf("task %d: %w", i, err)
+			return models.BatchGroup{}, nil, fmt.Errorf("task %d: %w", i, err)
 		}
 		if err := validation.ValidateProxyConfig(input.Proxy); err != nil {
-			return nil, fmt.Errorf("task %d: %w", i, err)
+			return models.BatchGroup{}, nil, fmt.Errorf("task %d: %w", i, err)
+		}
+		if err := validation.ValidateTags(input.Tags); err != nil {
+			return models.BatchGroup{}, nil, fmt.Errorf("task %d: %w", i, err)
+		}
+		if err := validation.ValidateTimeout(input.Timeout); err != nil {
+			return models.BatchGroup{}, nil, fmt.Errorf("task %d: %w", i, err)
 		}
 	}
 
+	batchID := uuid.New().String()
+	tx, err := a.db.BeginTx(a.ctx)
+	if err != nil {
+		return models.BatchGroup{}, nil, fmt.Errorf("begin batch tx: %w", err)
+	}
+	defer tx.Rollback()
+
 	created := make([]models.Task, 0, len(inputs))
-	for _, input := range inputs {
-		task := models.Task{
-			ID:            uuid.New().String(),
-			Name:          input.Name,
-			URL:           input.URL,
-			Steps:         input.Steps,
-			Proxy:         input.Proxy,
-			Priority:      models.TaskPriority(input.Priority),
-			Status:        models.TaskStatusPending,
-			MaxRetries:    models.DefaultMaxRetries,
-			Timeout:       input.Timeout,
-			Tags:          input.Tags,
-			LoggingPolicy: input.LoggingPolicy,
-			Headless:      input.Headless,
-			CreatedAt:     time.Now(),
+	taskIDs := make([]string, 0, len(inputs))
+	for i, input := range inputs {
+		proxyCfg := input.Proxy
+		if uniqueProxyPerTask && proxyCfg.Server == "" {
+			proxyCfg.Unique = true
+			if proxyCfg.Fallback == "" {
+				proxyCfg.Fallback = models.ProxyFallbackStrict
+			}
 		}
-		if err := a.db.CreateTask(a.ctx, task); err != nil {
-			return created, fmt.Errorf("create task %d: %w", len(created), err)
+		task := models.Task{
+			ID:              uuid.New().String(),
+			BatchID:         batchID,
+			Name:            input.Name,
+			URL:             input.URL,
+			Steps:           input.Steps,
+			Proxy:           proxyCfg,
+			Priority:        models.TaskPriority(input.Priority),
+			Status:          models.TaskStatusPending,
+			MaxRetries:      models.DefaultMaxRetries,
+			Timeout:          input.Timeout,
+			Tags:             input.Tags,
+			LoggingPolicy:    input.LoggingPolicy,
+			IsolatedBrowser:  isolatedProcess || uniqueProxyPerTask || input.IsolatedBrowser,
+			BrowserProfileID: input.BrowserProfileID,
+			SkipHistorySeed:  input.SkipHistorySeed,
+			CreatedAt:        time.Now(),
+		}
+		if err := a.db.CreateTaskTx(a.ctx, tx, task); err != nil {
+			return models.BatchGroup{}, nil, fmt.Errorf("create task %d: %w", i, err)
 		}
 		created = append(created, task)
+		taskIDs = append(taskIDs, task.ID)
+	}
+
+	group := models.BatchGroup{
+		ID:        batchID,
+		TaskIDs:   taskIDs,
+		Total:     len(created),
+		Name:      fmt.Sprintf("Batch of %d tasks", len(inputs)),
+		CreatedAt: time.Now(),
+	}
+	if err := a.db.CreateBatchGroupTx(a.ctx, tx, group); err != nil {
+		return models.BatchGroup{}, nil, fmt.Errorf("create batch group: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return models.BatchGroup{}, nil, fmt.Errorf("commit batch tx: %w", err)
 	}
 
 	if autoStart && a.queue != nil {
 		if err := a.queue.SubmitBatch(a.ctx, created); err != nil {
-			return created, fmt.Errorf("submit batch: %w", err)
+			return group, created, fmt.Errorf("submit batch: %w", err)
 		}
 	}
 
-	return created, nil
+	return group, created, nil
 }

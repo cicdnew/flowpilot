@@ -86,13 +86,16 @@ func (a *App) ListDOMSnapshots(flowID string) ([]models.DOMSnapshot, error) {
 
 // CreateTaskFromFlowParams holds parameters for creating a task from a recorded flow.
 type CreateTaskFromFlowParams struct {
-	FlowID      string
-	Name        string
-	URL         string
-	ProxyConfig models.ProxyConfig
-	Priority    int
-	AutoStart   bool
-	Tags        []string
+	FlowID          string
+	Name            string
+	URL             string
+	ProxyConfig     models.ProxyConfig
+	Priority        int
+	AutoStart       bool
+	Tags             []string
+	IsolatedBrowser  bool
+	BrowserProfileID string
+	SkipHistorySeed  bool
 }
 
 func (a *App) CreateTaskFromFlow(p CreateTaskFromFlowParams) (*models.Task, error) {
@@ -107,5 +110,5 @@ func (a *App) CreateTaskFromFlow(p CreateTaskFromFlowParams) (*models.Task, erro
 	if len(steps) > 0 && steps[0].Action == models.ActionNavigate && steps[0].Value == "" {
 		steps[0].Value = p.URL
 	}
-	return a.CreateTask(CreateTaskParams{Name: p.Name, URL: p.URL, Steps: steps, ProxyConfig: p.ProxyConfig, Priority: p.Priority, AutoStart: p.AutoStart, Tags: p.Tags, Timeout: flow.Timeout, LoggingPolicy: flow.LoggingPolicy})
+	return a.CreateTask(CreateTaskParams{Name: p.Name, URL: p.URL, Steps: steps, ProxyConfig: p.ProxyConfig, Priority: p.Priority, AutoStart: p.AutoStart, Tags: p.Tags, Timeout: flow.Timeout, LoggingPolicy: flow.LoggingPolicy, IsolatedBrowser: p.IsolatedBrowser, BrowserProfileID: p.BrowserProfileID, SkipHistorySeed: p.SkipHistorySeed})
 }

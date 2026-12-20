@@ -1,7 +1,6 @@
 package browser
 
 import (
-	"context"
 	"testing"
 	"time"
 
@@ -43,11 +42,11 @@ func TestProxyPoolMetricsAggregatesAllProxyPools(t *testing.T) {
 	defer base.Stop()
 	r.SetPool(base)
 
-	if _, err := r.getPoolForProxy(context.Background(), models.ProxyConfig{Protocol: models.ProxyHTTP, Server: "127.0.0.1:8001"}); err != nil {
-		t.Fatalf("getPoolForProxy 1: %v", err)
+	if p := r.getPoolForProxy(models.ProxyConfig{Protocol: models.ProxyHTTP, Server: "127.0.0.1:8001"}); p == nil {
+		t.Fatal("getPoolForProxy 1: expected non-nil pool")
 	}
-	if _, err := r.getPoolForProxy(context.Background(), models.ProxyConfig{Protocol: models.ProxyHTTP, Server: "127.0.0.1:8002"}); err != nil {
-		t.Fatalf("getPoolForProxy 2: %v", err)
+	if p := r.getPoolForProxy(models.ProxyConfig{Protocol: models.ProxyHTTP, Server: "127.0.0.1:8002"}); p == nil {
+		t.Fatal("getPoolForProxy 2: expected non-nil pool")
 	}
 
 	metrics := r.ProxyPoolMetrics()

@@ -9,6 +9,7 @@ import (
 	"unicode"
 
 	"flowpilot/internal/models"
+	"flowpilot/internal/plugin"
 )
 
 var (
@@ -27,7 +28,7 @@ var (
 	ErrEmptyServer          = errors.New("proxy server must not be empty")
 	ErrInvalidServer        = errors.New("proxy server must be in host:port format")
 	ErrInvalidPriority      = errors.New("priority must be 1, 5, or 10")
-	ErrInvalidProtocol      = errors.New("protocol must be http, https, or socks5")
+	ErrInvalidProtocol      = errors.New("protocol must be http, https, socks5, or socks5h")
 	ErrTooManyTags          = errors.New("too many tags (max 20)")
 	ErrTagTooLong           = errors.New("tag must not exceed 50 characters")
 	ErrTagEmpty             = errors.New("tag must not be empty")
@@ -89,9 +90,10 @@ var validPriorities = map[models.TaskPriority]bool{
 }
 
 var validProtocols = map[models.ProxyProtocol]bool{
-	models.ProxyHTTP:   true,
-	models.ProxyHTTPS:  true,
-	models.ProxySOCKS5: true,
+	models.ProxyHTTP:    true,
+	models.ProxyHTTPS:   true,
+	models.ProxySOCKS5:  true,
+	models.ProxySOCKS5H: true,
 }
 
 var validProxyFallbacks = map[models.ProxyRoutingFallback]bool{
@@ -162,7 +164,7 @@ func ValidateTaskURL(rawURL string) error {
 // validateSingleStep validates a single task step at the given index.
 func validateSingleStep(i int, step models.TaskStep, allowEval bool) error {
 	if !validActions[step.Action] {
-		return fmt.Errorf("step %d: unknown action %s: %w", i+1, step.Action, ErrInvalidStepAction)
+		return validatePluginStep(i, step)
 	}
 	if step.Action == models.ActionEval && !allowEval {
 		return fmt.Errorf(errStepFmt, i, ErrEvalNotAllowed)
@@ -176,6 +178,20 @@ func validateSingleStep(i int, step models.TaskStep, allowEval bool) error {
 		}
 	}
 	if selectorRequiredActions[step.Action] && strings.TrimSpace(step.Selector) == "" {
+		return fmt.Errorf(errStepFmt, i, ErrStepMissingSelector)
+	}
+	return nil
+}
+
+func validatePluginStep(i int, step models.TaskStep) error {
+	spec, ok := plugin.Default().Action(step.Action)
+	if !ok {
+		return fmt.Errorf("step %d: unknown action %s: %w", i+1, step.Action, ErrInvalidStepAction)
+	}
+	if spec.ValueRequired && strings.TrimSpace(step.Value) == "" {
+		return fmt.Errorf(errStepFmt, i, ErrStepMissingValue)
+	}
+	if spec.SelectorRequired && strings.TrimSpace(step.Selector) == "" {
 		return fmt.Errorf(errStepFmt, i, ErrStepMissingSelector)
 	}
 	return nil
@@ -378,5 +394,59 @@ func ValidateBatchInput(input models.AdvancedBatchInput) error {
 	if err := ValidateTags(input.Tags); err != nil {
 		return fmt.Errorf("batch input: %w", err)
 	}
+	if err := ValidateProxyConfig(input.Proxy); err != nil {
+		return fmt.Errorf("batch input: %w", err)
+	}
+	if input.ProxyFallback != "" {
+		if err := validateProxyFallback(models.ProxyRoutingFallback(input.ProxyFallback)); err != nil {
+			return fmt.Errorf("batch input: %w", err)
+		}
+	}
+	for i, p := range input.Proxies {
+		if err := ValidateProxyConfig(p); err != nil {
+			return fmt.Errorf("batch input proxy %d: %w", i, err)
+		}
+	}
+	if err := ValidateTimeout(input.Timeout); err != nil {
+		return fmt.Errorf("batch input: %w", err)
+	}
+	if err := ValidateTaskLoggingPolicy(input.LoggingPolicy); err != nil {
+		return fmt.Errorf("batch input: %w", err)
+	}
+	if strings.TrimSpace(input.BrowserProfileID) != "" {
+		if err := ValidateBrowserProfileID(input.BrowserProfileID); err != nil {
+			return fmt.Errorf("batch input: %w", err)
+		}
+	}
 	return nil
+}
+
+// ValidateBrowserProfileID verifies a browser profile identifier is safe and bounded.
+func ValidateBrowserProfileID(id string) error {
+	trimmed := strings.TrimSpace(id)
+	if trimmed == "" || len(trimmed) > 64 {
+		return fmt.Errorf("profile id must be 1-64 characters")
+	}
+	for _, r := range trimmed {
+		isAlphaNum := (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9')
+		if !isAlphaNum && r != '-' && r != '_' {
+			return fmt.Errorf("profile id contains invalid character %q", r)
+		}
+	}
+	return nil
+}
+
+// ValidateHistoryImportMode verifies the history import conflict policy.
+func ValidateHistoryImportMode(mode string) error {
+	switch models.BrowserHistoryImportMode(strings.TrimSpace(mode)) {
+	case "", models.HistoryImportMerge, models.HistoryImportReplace:
+		return nil
+	default:
+		return fmt.Errorf("import mode must be merge or replace")
+	}
+}
+
+// ValidateHistoryURL checks that an imported URL uses http or https safely.
+func ValidateHistoryURL(rawURL string) error {
+	return ValidateTaskURL(rawURL)
 }

@@ -70,26 +70,31 @@ func (e *Engine) CreateRepeatedTasks(ctx context.Context, input models.RepeatTas
 			adjustedSteps[sIdx] = stepCopy
 		}
 
-		headless := true
-		if input.Headless != nil {
-			headless = *input.Headless
+		proxyConfig := input.ProxyConfig
+		if input.UniqueProxyPerTask && proxyConfig.Server == "" {
+			proxyConfig.Unique = true
+			if proxyConfig.Fallback == "" {
+				proxyConfig.Fallback = models.ProxyFallbackStrict
+			}
 		}
 
 		task := models.Task{
-			ID:            uuid.New().String(),
-			Name:          taskName,
-			URL:           taskURL,
-			Steps:         adjustedSteps,
-			Proxy:         input.ProxyConfig,
-			Priority:      models.TaskPriority(input.Priority),
-			Status:        models.TaskStatusPending,
-			MaxRetries:    models.DefaultMaxRetries,
-			Tags:          input.Tags,
-			CreatedAt:     time.Now(),
-			BatchID:       batchID,
-			Headless:      headless,
-			Timeout:       input.Timeout,
-			LoggingPolicy: input.LoggingPolicy,
+			ID:              uuid.New().String(),
+			Name:            taskName,
+			URL:             taskURL,
+			Steps:           adjustedSteps,
+			Proxy:           proxyConfig,
+			Priority:        models.TaskPriority(input.Priority),
+			Status:          models.TaskStatusPending,
+			MaxRetries:      models.DefaultMaxRetries,
+			Tags:            input.Tags,
+			CreatedAt:       time.Now(),
+			BatchID:         batchID,
+			Timeout:          input.Timeout,
+			LoggingPolicy:    input.LoggingPolicy,
+			IsolatedBrowser:  input.IsolatedProcess || input.UniqueProxyPerTask,
+			BrowserProfileID: input.BrowserProfileID,
+			SkipHistorySeed:  input.SkipHistorySeed,
 		}
 
 		if err := e.db.CreateTaskTx(ctx, tx, task); err != nil {

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { CreateBatchFromFlow, ParseBatchURLs, ListProxyRoutingPresets } from '../../wailsjs/go/main/App';
+  import BrowserProfileSelect from './BrowserProfileSelect.svelte';
   import type { RecordedFlow, ProxyRoutingFallback, ProxyRoutingPreset } from '../lib/types';
   import { createEventDispatcher } from 'svelte';
 
@@ -9,8 +10,14 @@
   let urlList = '';
   let namingTemplate = 'Task \{\{index\}\} - \{\{domain\}\}';
   let priority = 5;
+  let timeout = 0;
+  let tagsInput = '';
   let autoStart = true;
   let useRandomCountryProxy = false;
+  let uniqueProxyPerTask = true;
+  let isolatedProcess = true;
+  let browserProfileId = '';
+  let skipHistorySeed = false;
   let proxyCountry = '';
   let proxyFallback: ProxyRoutingFallback = 'strict';
   let routingPresets: ProxyRoutingPreset[] = [];
@@ -41,35 +48,39 @@
     if (!flow) return;
     const urls = parseUrls();
     if (urls.length === 0) return;
-    if (useRandomCountryProxy && !proxyCountry.trim()) {
-      errorMessage = 'Country code is required for batch random-by-country proxy routing.';
-      return;
-    }
     submitting = true;
     try {
       errorMessage = '';
       const normalizedProxyCountry = proxyCountry.trim().toUpperCase();
+      const usePoolProxy = useRandomCountryProxy || uniqueProxyPerTask || normalizedProxyCountry !== '';
+      const tags = tagsInput.split(',').map(t => t.trim()).filter(Boolean);
       await CreateBatchFromFlow({
         flowId: flow.id,
         urls,
         namingTemplate,
         priority,
-        proxy: useRandomCountryProxy
+        timeout,
+        proxy: usePoolProxy
           ? {
               server: '',
               username: '',
               password: '',
               geo: normalizedProxyCountry,
               fallback: proxyFallback,
+              unique: uniqueProxyPerTask,
             }
           : {
               server: '',
               username: '',
               password: '',
             },
-        proxyCountry: useRandomCountryProxy ? normalizedProxyCountry : '',
-        proxyFallback: useRandomCountryProxy ? proxyFallback : '',
-        tags: [],
+        proxyCountry: normalizedProxyCountry,
+        proxyFallback: usePoolProxy ? proxyFallback : '',
+        uniqueProxyPerTask,
+        isolatedProcess: isolatedProcess || uniqueProxyPerTask,
+        browserProfileId,
+        skipHistorySeed,
+        tags,
         autoStart,
       } as any);
       dispatch('created');
@@ -137,7 +148,17 @@
         </label>
         </div>
       </div>
-      <h4>Batch Proxy Routing</h4>
+      <h4>Parallel Execution &amp; Proxy Routing</h4>
+      <div class="form-row">
+        <div class="form-group">
+          <label for="batch-tags">Tags (comma-separated)</label>
+          <input id="batch-tags" bind:value={tagsInput} placeholder="parallel, campaign" />
+        </div>
+        <div class="form-group">
+          <label for="batch-timeout">Timeout (sec)</label>
+          <input id="batch-timeout" type="number" min="0" bind:value={timeout} />
+        </div>
+      </div>
       {#if routingPresets.length}
         <div class="form-group">
           <label for="batch-routing-preset">Routing Preset</label>
@@ -149,25 +170,36 @@
           </select>
         </div>
       {/if}
+      <div class="form-row" style="margin-bottom:8px;">
+        <label class="checkbox">
+          <input type="checkbox" bind:checked={isolatedProcess} />
+          1 isolated Chrome process per task
+        </label>
+        <label class="checkbox">
+          <input type="checkbox" bind:checked={uniqueProxyPerTask} />
+          1 unique active proxy per process
+        </label>
+      </div>
+      <BrowserProfileSelect bind:browserProfileId bind:skipHistorySeed disabled={submitting} />
       <label class="checkbox">
         <input type="checkbox" bind:checked={useRandomCountryProxy} />
-        Random healthy proxy by country for all tasks in this batch
+        Filter pool by country
       </label>
       <div class="form-row">
         <div class="form-group">
-          <label for="batch-proxy-country">Country</label>
-          <input id="batch-proxy-country" bind:value={proxyCountry} placeholder="US" />
+          <label for="batch-proxy-country">Country (blank = any healthy)</label>
+          <input id="batch-proxy-country" bind:value={proxyCountry} placeholder="US (or blank)" />
         </div>
         <div class="form-group">
           <label for="batch-proxy-fallback">Fallback</label>
           <select id="batch-proxy-fallback" bind:value={proxyFallback}>
-            <option value="strict">Strict country only</option>
-            <option value="any_healthy">Fallback to any healthy proxy</option>
+            <option value="strict">Strict (never duplicate)</option>
+            <option value="any_healthy">Any healthy unique proxy</option>
             <option value="direct">Fallback to direct connection</option>
           </select>
         </div>
       </div>
-      <div class="hint">When enabled, every generated task inherits the same country-random routing rule.</div>
+      <div class="hint">When enabled, concurrent tasks spawn separate Chrome processes and wait if unique healthy proxies are busy.</div>
     </div>
 
     {#if errorMessage}
